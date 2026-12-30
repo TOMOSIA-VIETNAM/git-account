@@ -98,6 +98,18 @@ fi
 OUT="$(printf 'lp\n\n\nn\ny\n\n\n\n\n\n\n\ny\n' | acc add 2>&1)"; t "GitLab kept on edit" '[ -f "$HOME/.git-work-account/glab/lp/u" ]'
 OUT="$(printf 'lp\n\ny\nlpgh\n\nn\n\n\n\n\ny\n' | acc add 2>&1)"; t "dropped GitLab token removed" '[ -f "$HOME/.git-work-account/profiles/lp" ] && [ ! -e "$HOME/.git-work-account/glab/lp" ]'
 OUT="$(printf 'x\n%s\ny\nu\n\nn\ngit@github.com:a/b\nnonsense\n' "$HOME/x" | acc add 2>&1)"; t "bad other remotes" 'has "GitHub và GitLab đã hỏi" && has "hãy dán URL repo"'
+# glab login adds its own helper after the rules, inside or outside the folder
+mkdir -p "$R/g"; printf '#!/bin/sh\ncase "$*" in "auth login --help") ;; "auth login"*) git config --global --add credential.https://git.corp.test.helper ""; git config --global --add credential.https://git.corp.test.helper "!echo password=personal";; *) exec "%s/stub/glab" "$@";; esac\n' "$HERE" > "$R/g/glab"; chmod +x "$R/g/glab"
+OUT="$(printf 'lp\n\nn\ny\ngit.corp.test\nlpu\nlp\n\n\n\n\ny\n' | acc add 2>&1)"
+for d in work/a/b/in elsewhere; do
+  mkdir -p "$HOME/$d"; git config --global --remove-section credential.https://git.corp.test 2>/dev/null
+  OUT="$(cd "$HOME/$d" && PATH="$R/g:$PATH" bash -c '. ~/.git-work-account/shell.sh; glab auth login --hostname git.corp.test' 2>&1; cd "$HOME/work/a/b/in" && fill git.corp.test)"; t "glab auth login in $d" 'has "password=gl"'
+done
+# a new profile with both providers while gh is not installed
+mkdir "$R/nogh"; ln -s "$HERE/stub/glab" "$HERE/stub/ssh" "$R/nogh/"
+OUT="$(printf 'two\n%s\ny\ntwo-gh\nTwo-Org\ny\ngit.two.test\ntwo-gl\n\n\nT\nt@two.test\n\ny\n' "$HOME/two" | PATH="$R/nogh:/usr/bin:/bin" acc add 2>&1)"
+t "both providers without gh" 'has "chưa có gh" && ! has "Broken pipe" && [ "$(git config --file "$HOME/.git-work-account/profiles/two" credential.https://github.com.username)" = two-gh ] && ! git config --file "$HOME/.git-work-account/profiles/two" credential.https://github.com.helper'
+OUT="$(printf 'three\n%s\ny\nx\nTwo-Org\nn\n\nT\nt@two.test\n\ny\n' "$HOME/three" | acc add 2>&1)"; t "org of another profile refused" 'has "đã thuộc profile two"'
 OUT="$(acc bogus 2>&1)"; t "bogus" 'has "gac help"'
 OUT="$(acc --list 2>&1)"; t "old flags" 'has "[lp]"'
 OUT="$(acc remove lp 2>&1; acc list)"; t "remove one" '! has "[lp]" && has "[acme]"'

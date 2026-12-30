@@ -40,6 +40,9 @@ install_hint() { # install_hint <tool> <web page>
   if [ "$(uname)" = Darwin ]; then printf 'brew install %s' "$1"; else printf 'cài %s theo %s' "$1" "$2"; fi
 }
 
+# Never "| grep -q" in this script: it exits on the first match, which can break
+# the pipe for the writer, and pipefail then reports a match as a failure.
+
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 same_login() { [ "$(lower "$1")" = "$(lower "$2")" ]; }
 get() { git config --file "$1" "$2" 2>/dev/null || true; } # get <file> <key>
@@ -287,7 +290,11 @@ gh() {
 glab() {
   local profile
   profile="$("$HOME/.git-work-account/bin/current-profile")"
-  if [ -z "$profile" ]; then command glab "$@"; return; fi
+  if [ -z "$profile" ]; then
+    command glab "$@" || return
+    _gac_after_glab "$@"
+    return
+  fi
   if [ -z "$(git config --file "$profile" workaccount.gitlablogin)" ]; then
     echo "glab: profile ${profile##*/} không có account GitLab. Thêm bằng: gac add" >&2
     return 1
@@ -295,11 +302,17 @@ glab() {
   # The system keyring holds one token per host for all profiles, so newer
   # versions must be told to keep the token in the profile's own directory.
   if [ "${1:-} ${2:-}" = "auth login" ] &&
-     command glab auth login --help 2>/dev/null | grep -q -- --insecure-storage; then
+     command glab auth login --help 2>/dev/null | grep -- --insecure-storage >/dev/null; then
     set -- "$@" --insecure-storage
   fi
   env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN \
-    GLAB_CONFIG_DIR="$HOME/.git-work-account/glab/${profile##*/}" glab "$@"
+    GLAB_CONFIG_DIR="$HOME/.git-work-account/glab/${profile##*/}" glab "$@" || return
+  _gac_after_glab "$@"
+}
+
+# Like gh, a login may add credential settings after the profile rules.
+_gac_after_glab() {
+  if [ "${1:-} ${2:-}" = "auth login" ]; then gac repair >/dev/null; fi
 }
 EOF
 
@@ -446,7 +459,7 @@ check_profile() { # check_profile <file>
       warn "GitHub: chưa có gh nên chưa khoá account cho PR."
       fix "$(install_hint gh https://cli.github.com), rồi: gh auth login, rồi: $CMD repair"
     elif ! token="$("$cli" auth token -h github.com -u "$login" 2>/dev/null)"; then
-      if "$cli" auth token --help 2>/dev/null | grep -q -- --user; then
+      if "$cli" auth token --help 2>/dev/null | grep -- --user >/dev/null; then
         bad "GitHub: gh chưa đăng nhập $login."
         got="$("$cli" config get -h github.com user 2>/dev/null || true)"
         fix "gh auth login --hostname github.com (chọn account $login trên trình duyệt)"
@@ -480,7 +493,7 @@ check_profile() { # check_profile <file>
     else
       got="$(gitlab_login_of "$cli" "$profile" "$host")"
       # Only a terminal that has loaded shell.sh stores the login per profile.
-      glab_login="mở terminal mới, chạy: cd $(quote "$folder") && glab auth login --hostname $host"
+      glab_login="mở terminal mới, chạy: cd $(quote "$folder") && glab auth login --hostname $host && $CMD repair && $CMD check $profile"
       if [ -z "$got" ]; then
         bad "GitLab: chưa xác nhận được $login (chưa đăng nhập, token hết hạn hoặc mất mạng)."
         fix "$glab_login"
@@ -546,7 +559,7 @@ check_conflicts() { # check_conflicts <profile> <folder> <patterns>
     other="$(get "$file" workaccount.folder)"; theirs="$(lower "$other")"
     if [ "$mine" = "$theirs" ]; then die "thư mục đã thuộc profile ${file##*/}: $other" "sửa profile đó: $CMD add rồi nhập tên ${file##*/}; hoặc bỏ nó: $CMD remove ${file##*/}"; fi
     while IFS= read -r pattern; do
-      if [ -n "$pattern" ] && printf '%s\n' "$3" | grep -qixF -- "$pattern"; then
+      if [ -n "$pattern" ] && printf '%s\n' "$3" | grep -ixF -- "$pattern" >/dev/null; then
         die "remote $pattern đã thuộc profile ${file##*/}." "bỏ org/group đó khỏi một trong hai profile bằng: $CMD add"
       fi
     done < <(git config --file "$file" --get-all workaccount.remote || true)
@@ -649,7 +662,7 @@ write_profile() { # write_profile <file>
   # must be refused where this profile has none.
   while IFS= read -r file; do
     while IFS= read -r url; do
-      if credential_urls "$answers" | grep -qxF -- "$url" ||
+      if credential_urls "$answers" | grep -xF -- "$url" >/dev/null ||
          git config --file "$tmp" "credential.$url.helper" >/dev/null; then continue; fi
       git config --file "$tmp" "credential.$url.helper" ""
       git config --file "$tmp" --add "credential.$url.helper" "!\"\$HOME/.git-work-account/bin/credential-helper\" none $profile"
