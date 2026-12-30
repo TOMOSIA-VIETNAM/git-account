@@ -145,42 +145,57 @@ git_at_least() { # git_at_least <major> <minor>
   [ "$major" -gt "$1" ] || { [ "$major" -eq "$1" ] && [ "$minor" -ge "$2" ]; }
 }
 
-shell_rc() {
+# Startup files that must load shell.sh, one per line; none for other shells.
+shell_rcs() {
+  local file
   case "${SHELL:-}" in
-    */zsh)  printf '%s' "${ZDOTDIR:-$HOME}/.zshenv" ;;
-    */bash) if [ "$(uname)" = Darwin ]; then printf '%s' "$HOME/.bash_profile"
-            else printf '%s' "$HOME/.bashrc"; fi ;;
+    */zsh)
+      # A new shell may start with or without ZDOTDIR, depending on where it is
+      # set, so both files get the line. Loading shell.sh twice is harmless.
+      printf '%s\n' "$HOME/.zshenv"
+      if [ "${ZDOTDIR:-$HOME}" != "$HOME" ]; then printf '%s\n' "$ZDOTDIR/.zshenv"; fi ;;
+    */bash)
+      if [ "$(uname)" != Darwin ]; then printf '%s\n' "$HOME/.bashrc"; return; fi
+      # Login shells read only the first of these that exists.
+      for file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        if [ -f "$file" ]; then printf '%s\n' "$file"; return; fi
+      done
+      printf '%s\n' "$HOME/.bash_profile" ;;
   esac
 }
 
 # How the user runs this tool; the short command needs zsh or bash.
 gac_command() {
-  if [ -n "$(shell_rc)" ]; then printf gac; else printf 'bash ~/.git-work-account/bin/gac'; fi
+  if [ -n "$(shell_rcs)" ]; then printf gac; else printf 'bash ~/.git-work-account/bin/gac'; fi
 }
 
+# Cleans every file an earlier run may have chosen.
 remove_shell_line() {
-  local rc tmp
-  rc="$(shell_rc)"
-  if [ -n "$rc" ] && [ -f "$rc" ] && grep -qF "$MARK" "$rc"; then
-    tmp="$(mktemp)"
-    grep -vF "$MARK" "$rc" > "$tmp" || true
-    cat "$tmp" > "$rc"   # keeps permissions and symlinks
-    rm -f "${tmp:?}"
-  fi
+  local rc tmp="$WORK/startup-file"
+  for rc in "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "$HOME/.bash_profile" \
+    "$HOME/.bash_login" "$HOME/.profile" "$HOME/.bashrc"; do
+    if [ -f "$rc" ] && LC_ALL=C grep -aqF "$MARK" "$rc"; then
+      # As bytes, or grep drops lines it takes for binary; status 1 means that
+      # no other line is left.
+      LC_ALL=C grep -avF "$MARK" "$rc" > "$tmp" || [ $? -eq 1 ] || die "không đọc được $rc."
+      cat "$tmp" > "$rc"   # keeps permissions and symlinks
+    fi
+  done
 }
 
 add_shell_line() {
   local rc
-  rc="$(shell_rc)"
-  if [ -z "$rc" ]; then
+  remove_shell_line
+  if [ -z "$(shell_rcs)" ]; then
     warn "Lệnh gac, gh và glab theo profile chỉ hỗ trợ zsh và bash; shell của bạn là ${SHELL:-không rõ}."
     fix "gọi trực tiếp bằng: $CMD help"
     return
   fi
-  remove_shell_line
-  # Start on a new line even when the file has no trailing newline.
-  if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then printf '\n' >> "$rc"; fi
-  printf '%s\n' "if [ -f \"\$HOME/.git-work-account/shell.sh\" ]; then . \"\$HOME/.git-work-account/shell.sh\"; fi $MARK" >> "$rc"
+  while IFS= read -r rc; do
+    # Start on a new line even when the file has no trailing newline.
+    if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then printf '\n' >> "$rc"; fi
+    printf '%s\n' "if [ -f \"\$HOME/.git-work-account/shell.sh\" ]; then . \"\$HOME/.git-work-account/shell.sh\"; fi $MARK" >> "$rc"
+  done < <(shell_rcs)
 }
 
 remove_includes() {
@@ -227,7 +242,8 @@ write_files() {
 base="$HOME/.git-work-account/profiles"
 name="$(git config workaccount.profile 2>/dev/null)"
 if [ -z "$name" ]; then
-  here="$(pwd -P)/"
+  # Unlike the builtin, this prints the name as stored on a disk that ignores case.
+  here="$(/bin/pwd -P)/"
   best=0
   for file in "$base"/*; do
     [ -f "$file" ] || continue
@@ -247,7 +263,12 @@ EOF
 gac() { bash "$HOME/.git-work-account/bin/gac" "$@"; }
 
 gh() {
-  if [ "${1:-}" = auth ]; then command gh "$@"; return; fi
+  if [ "${1:-}" = auth ]; then
+    command gh "$@" || return
+    # These add credential settings after the profile rules, which must be last.
+    case "${2:-}" in login|setup-git) gac repair >/dev/null ;; esac
+    return
+  fi
   local profile login token
   profile="$("$HOME/.git-work-account/bin/current-profile")"
   if [ -z "$profile" ]; then command gh "$@"; return; fi
@@ -284,30 +305,41 @@ EOF
 
   cat > "$DIR/bin/credential-helper" <<'EOF'
 #!/bin/sh
-# Git credential helper: credential-helper <github|gitlab> <profile> <operation>
+# Git credential helper: credential-helper <github|gitlab|none> <profile> <operation>
+# "none" is for a host on which the profile has no account.
 conf="$HOME/.git-work-account/profiles/$2"
 if [ "$3" != get ]; then cat >/dev/null; exit 0; fi
+
+# Without quit, Git would go on to ask GIT_ASKPASS or the user, and could get
+# another account.
+refuse() { echo "git: $1" >&2; echo quit=1; exit 0; }
+
 case "$1" in
   github)
     gh="$(git config --file "$conf" workaccount.gh)"
-    token="$("$gh" auth token -h github.com -u "$(git config --file "$conf" workaccount.githublogin)")" || {
-      echo "git: chưa lấy được token GitHub của profile $2, hãy chạy: gac check $2" >&2
-      exit 1
-    }
-    GH_TOKEN="$token" "$gh" auth git-credential get ;;
+    token="$("$gh" auth token -h github.com -u "$(git config --file "$conf" workaccount.githublogin)")" &&
+      answer="$(GH_TOKEN="$token" "$gh" auth git-credential get)" ;;
   gitlab)
-    env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN \
+    answer="$(env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN \
       GLAB_CONFIG_DIR="$HOME/.git-work-account/glab/$2" \
-      "$(git config --file "$conf" workaccount.glab)" auth git-credential get ;;
+      "$(git config --file "$conf" workaccount.glab)" auth git-credential get)" ;;
+  *) refuse "profile $2 không có account cho máy chủ này. Thêm bằng: gac add" ;;
+esac
+case "$answer" in
+  *password=?*) printf '%s\n' "$answer" ;;
+  *) refuse "chưa lấy được token của profile $2, hãy chạy: gac check $2" ;;
 esac
 EOF
 
   # Runs after a clone (previous HEAD is all zeros) and writes the identity to
-  # the repository itself, so it survives a move to another folder.
+  # the repository itself, so it survives a move to another folder. Then it
+  # deletes itself, to leave the place to hooks of other tools.
   cat > "$DIR/template/hooks/post-checkout" <<'EOF'
 #!/bin/sh
 # git-work-account
 case "$1" in *[!0]*) exit 0 ;; esac
+hook="$(git rev-parse --git-path hooks/post-checkout)"
+if grep -qx '# git-work-account' "$hook" 2>/dev/null; then rm -f "$hook"; fi
 profile="$(git config workaccount.profile)"
 conf="$HOME/.git-work-account/profiles/$profile"
 [ -n "$profile" ] && [ -f "$conf" ] || exit 0
@@ -419,6 +451,7 @@ check_profile() { # check_profile <file>
         got="$("$cli" config get -h github.com user 2>/dev/null || true)"
         fix "gh auth login --hostname github.com (chọn account $login trên trình duyệt)"
         if [ -n "$got" ]; then fix "sau đó trả account mặc định về như cũ: gh auth switch -u $got"; fi
+        fix "cuối cùng: $CMD repair && $CMD check $profile"
       else
         bad "GitHub: gh cũ hơn 2.40, không chọn được account."
         fix "$(if [ "$(uname)" = Darwin ]; then printf 'brew upgrade gh'; else printf 'nâng cấp gh theo https://cli.github.com'; fi), rồi: $CMD check $profile"
@@ -429,7 +462,7 @@ check_profile() { # check_profile <file>
       if same_login "$got" "$login"; then ok "GitHub gh: $got"
       else
         bad "GitHub: không xác nhận được account $login (token hết hạn hoặc mất mạng)."
-        fix "nếu mạng vẫn bình thường: gh auth login --hostname github.com (chọn $login), rồi: $CMD check $profile"
+        fix "nếu mạng vẫn bình thường: gh auth login --hostname github.com (chọn $login), rồi: $CMD repair && $CMD check $profile"
         failed=1
       fi
       check_https GitHub "$tmp" github "$profile" github.com "$login" || failed=1
@@ -500,6 +533,7 @@ remote_patterns() { # remote_patterns <host> <org...>
   shift
   for org in "$@"; do
     printf '%s\n' "git@${host%%:*}:$org/**" "ssh://git@${host%%:*}/$org/**" \
+      "ssh://git@${host%%:*}:*/$org/**" \
       "https://$host/$org/**" "https://*@$host/$org/**"
   done
 }
@@ -538,7 +572,7 @@ other_patterns() { # other_patterns <user@host or https://host...>
     case "$remote" in
       https://*) printf '%s\n' "$remote/**" "https://*@${remote#https://}/**" ;;
       # A path may start with a slash or not: user@host:/A/b.git, user@host:A/b.git.
-      *) printf '%s\n' "$remote:/**" "$remote:*/**" "ssh://$remote/**" ;;
+      *) printf '%s\n' "$remote:/**" "$remote:*/**" "ssh://$remote/**" "ssh://$remote:*/**" ;;
     esac
   done
 }
@@ -579,10 +613,16 @@ find_tool() { # find_tool <name> <path used so far>
   printf '%s' "$path"
 }
 
+# Prints the credential URL of each account of a profile, one per line.
+credential_urls() { # credential_urls <file>
+  if [ -n "$(get "$1" workaccount.githublogin)" ]; then say https://github.com; fi
+  if [ -n "$(get "$1" workaccount.gitlablogin)" ]; then say "https://$(get "$1" workaccount.gitlabhost)"; fi
+}
+
 # Writes a profile from the answers in <file>, which may be the installed
 # profile itself: everything else in it is derived again.
 write_profile() { # write_profile <file>
-  local answers="$1" tmp key value profile login host cli ssh_command pattern
+  local answers="$1" tmp key value profile login host cli ssh_command pattern file url
   profile="$(get "$answers" workaccount.profile)"
   tmp="$(mktemp "$DIR/new-profile.XXXXXX")"
   for key in user.name user.email workaccount.profile workaccount.folder workaccount.sshkey workaccount.otherremotes \
@@ -605,21 +645,39 @@ write_profile() { # write_profile <file>
     write_credentials "$tmp" "https://$host" gitlab "$profile" "$cli" "$login"
     mkdir -p "$DIR/glab/$profile"
   fi
+  # Git merges the settings of a surrounding folder's profile, so its accounts
+  # must be refused where this profile has none.
+  while IFS= read -r file; do
+    while IFS= read -r url; do
+      if credential_urls "$answers" | grep -qxF -- "$url" ||
+         git config --file "$tmp" "credential.$url.helper" >/dev/null; then continue; fi
+      git config --file "$tmp" "credential.$url.helper" ""
+      git config --file "$tmp" --add "credential.$url.helper" "!\"\$HOME/.git-work-account/bin/credential-helper\" none $profile"
+    done < <(credential_urls "$file")
+  done < <(profile_files)
   while IFS= read -r pattern; do
     if [ -n "$pattern" ]; then git config --file "$tmp" --add workaccount.remote "$pattern"; fi
   done < <(profile_patterns "$answers")
   # Always set, so that the key of another profile can never apply here. A
   # shared connection could belong to another account, hence no multiplexing.
+  # ~/.ssh/config is not read, since the keys it names would be tried as well.
   # Unlike -i, IdentityFile does not fall back to the default keys when the file
-  # is missing.
+  # is missing. UseKeychain exists on macOS only.
   key="$(get "$answers" workaccount.sshkey)"
   if [ -n "$key" ]; then
-    ssh_command="ssh -o 'IdentityFile=\"$key\"' -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none"
+    ssh_command="ssh -F /dev/null -o 'IdentityFile=\"$key\"' -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none -o IgnoreUnknown=UseKeychain -o UseKeychain=yes"
   else
     ssh_command="$(git config --global core.sshCommand || echo ssh)"
   fi
   git config --file "$tmp" core.sshCommand "$ssh_command"
   mv "$tmp" "$PROFILES/$profile"
+  if [ -z "$login" ]; then rm -rf "${DIR:?}/glab/${profile:?}"; fi # drops its token
+}
+
+# Each profile refuses the hosts of the others, so all are written together.
+write_all_profiles() {
+  local file
+  while IFS= read -r file; do write_profile "$file"; done < <(profile_files)
 }
 
 version_of() { sed -nE 's/^VERSION=([0-9]+)$/\1/p' "$1" | head -1; }
@@ -663,11 +721,10 @@ install_system() {
 
 # Applies this version to every profile without asking anything.
 repair() {
-  local file
   [ -n "$(profile_files)" ] || die "chưa có profile nào." "$CMD add"
   require_installable
   write_files
-  while IFS= read -r file; do write_profile "$file"; done < <(profile_files)
+  write_all_profiles
   install_system
   say "Đã cài lại lệnh gac bản $VERSION và $(profile_files | wc -l | tr -d ' ') profile."
 }
@@ -771,6 +828,7 @@ install() {
 
   title "SSH key"
   say "  Là đường dẫn tới file private key (không có đuôi .pub), dùng khi URL repo bắt đầu bằng git@."
+  say "  Khi điền key, git trong profile này bỏ qua ~/.ssh/config. Nếu cần file đó (ProxyJump, Host alias) thì nhấn Enter."
   ask_valid valid_key key "Đường dẫn SSH key (vd ~/.ssh/id_acme, không dùng thì Enter)" "$(get "$file" workaccount.sshkey)"
   key="$(expand_home "$key")"
 
@@ -815,6 +873,7 @@ install() {
   fi
   write_files
   write_profile "$answers"
+  write_all_profiles
   install_system
 
   say ""
@@ -844,6 +903,7 @@ remove() { # remove <profile>|--all
            rm -rf "${DIR:?}/glab/${target:?}" ;;
   esac
   if [ "$target" != --all ] && [ -n "$(profile_files)" ]; then
+    write_all_profiles
     rebuild_includes
     say "Đã gỡ profile $target."
   else

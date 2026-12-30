@@ -41,7 +41,10 @@ Mọi thứ nằm trong `~/.git-work-account/`, một dòng trong file cấu hì
 
 ## Giới hạn
 
-Một commit chỉ mang một danh tính. Repo có cả remote GitHub lẫn GitLab không thể commit bằng hai account khác nhau, hãy clone thành hai bản.
+- Một commit chỉ mang một danh tính. Repo có cả remote GitHub lẫn GitLab không thể commit bằng hai account khác nhau, hãy clone thành hai bản.
+- Việc chọn account cho `gh` và `glab` là hàm shell, chỉ áp dụng khi gõ lệnh trong zsh hoặc bash. Script, Makefile và công cụ gọi thẳng `gh`, `glab` vẫn dùng account mặc định. `git commit` và `git push` không bị giới hạn này.
+- Profile có SSH key sẽ bỏ qua `~/.ssh/config`, vì key khai ở đó có thể thuộc account khác. Nếu cần `ProxyJump` hay `Host` alias, hãy để trống SSH key.
+- Repo tạo bằng `git init` giữ hook `post-checkout` của `gac`. Nếu `git lfs install` báo trùng hook, xoá `.git/hooks/post-checkout` rồi chạy lại.
 
 ## Phát triển
 
