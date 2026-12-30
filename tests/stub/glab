@@ -1,3 +1,18 @@
 #!/bin/sh
-case "$*" in "api user"*) [ -f "$GLAB_CONFIG_DIR/u" ] && printf '{"username":"%s"}' "$(cat $GLAB_CONFIG_DIR/u)";;
- "auth git-credential get") cat >/dev/null; printf 'username=x\npassword=gl\n';; esac
+# Fake glab. A login is a file "u" with the username in the config directory;
+# STUB_GLAB_LOGIN is the account that an interactive login ends up with.
+dir="${GLAB_CONFIG_DIR:-$HOME/glab-default}"
+for last; do :; done
+case "$*" in
+ "auth login --help") ;;
+ "auth login"*--stdin*) read -r token; mkdir -p "$dir"; echo "$token" > "$dir/token";;
+ "auth login"*) [ -n "$STUB_GLAB_LOGIN" ] || exit 1
+   git config --global credential.https://git.corp.test.helper "!echo password=personal"
+   mkdir -p "$dir"; echo "$STUB_GLAB_LOGIN" > "$dir/u"; echo new > "$dir/token";;
+ "config get user"*) cat "$dir/u" 2>/dev/null;;
+ "config get token"*) cat "$dir/token" 2>/dev/null;;
+ "config get is_oauth2"*) cat "$dir/oauth" 2>/dev/null;;
+ "config set user"*) echo "$4" > "$dir/u";;
+ "api user"*) [ -f "$dir/u" ] && printf '{"username":"%s"}' "$(cat "$dir/u")";;
+ "auth git-credential get") cat >/dev/null; printf 'username=x\npassword=gl\n';;
+esac

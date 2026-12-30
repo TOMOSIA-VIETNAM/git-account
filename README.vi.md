@@ -11,7 +11,28 @@ git clone https://github.com/TOMOSIA-VIETNAM/git-account.git
 bash git-account/git-account.sh
 ```
 
-Trả lời các câu hỏi rồi mở terminal mới. Script tự lưu thành lệnh `gac`, sau đó có thể xoá thư mục vừa clone.
+Nhập thư mục chứa các repo của công ty. Script tự đọc phần còn lại từ các repo đó và chỉ hỏi những gì không đoán được:
+
+```
+Folder with this company's repositories (e.g. ~/Projects/acme): ~/Projects/acme
+Looking at the repositories in ~/Projects/acme...
+Repositories found: 12
+
+Which GitHub account do you use for this company?
+  1) minh-acme
+  2) minh-personal
+  3) Another account (log in)
+Choose: 1
+
+  Folder : ~/Projects/acme
+  GitHub : minh-acme   (org: Acme-Inc)
+  Commit : Minh Tang <minh@example.com>
+  Profile: acme
+
+Save? (y = yes, n = cancel, e = edit) [y]:
+```
+
+Sau đó mở terminal mới. Script tự lưu thành lệnh `gac` nên có thể xoá thư mục vừa clone. Thêm công ty khác thì chạy `gac add`.
 
 Cần `git` (2.36 trở lên để nhận diện theo remote), `gh` 2.40 trở lên cho GitHub, `glab` cho GitLab.
 
@@ -30,16 +51,18 @@ Thứ tự ưu tiên khi chọn danh tính: config local của repo, org/group t
 
 | Lệnh | Việc |
 |---|---|
-| `gac add` | Thêm hoặc sửa profile |
-| `gac list` | Liệt kê các profile |
+| `gac add [thư mục]` | Cài cho thư mục của một công ty |
 | `gac check [profile]` | Kiểm tra đang dùng đúng account chưa, kèm cách sửa |
-| `gac repair` | Cài lại từ các giá trị đã nhập, không hỏi lại |
-| `gac update [nguồn]` | Cập nhật lên bản mới, giữ nguyên các profile |
+| `gac login <profile>` | Đăng nhập lại, hoặc sửa SSH key |
+| `gac edit <profile>` | Sửa profile |
+| `gac list` | Liệt kê các profile |
 | `gac remove <profile>` | Gỡ một profile (`--all` để gỡ toàn bộ) |
+| `gac update` | Lấy bản mới nhất |
+| `gac repair` | Cài lại với các thiết lập đã lưu |
 
 ## Dữ liệu trên máy
 
-Mọi thứ nằm trong `~/.git-work-account/`, một dòng trong file cấu hình shell và vài mục trong `~/.gitconfig` (bản gốc lưu ở `~/.gitconfig.before-work-account`). Token GitHub vẫn do `gh` giữ. Token GitLab do `glab` lưu dạng file trong `~/.git-work-account/glab/`, chỉ user của bạn đọc được. Script không gửi dữ liệu của bạn đi đâu; `gac check` chỉ hỏi GitHub/GitLab xem account đang đăng nhập là ai.
+Mọi thứ nằm trong `~/.git-work-account/`, một dòng trong file cấu hình shell và vài mục trong `~/.gitconfig` (bản gốc lưu ở `~/.gitconfig.before-work-account`). Token GitHub vẫn do `gh` giữ. Token GitLab do `glab` lưu dạng file trong `~/.git-work-account/glab/`, chỉ user của bạn đọc được. Script không gửi dữ liệu của bạn đi nơi khác; `gac add`, `check` và `login` chỉ hỏi GitHub/GitLab xem đang dùng account nào. Nếu chọn dùng lại đăng nhập `glab` có sẵn, token được chép vào profile.
 
 ## Giới hạn
 

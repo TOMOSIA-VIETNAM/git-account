@@ -1,2 +1,8 @@
 #!/bin/sh
-case "${STUB_SSH:-ok}" in ok) echo "Hi work-user! You've" ;; other) echo "Hi someone! You've";; denied) echo "git@x: Permission denied (publickey).";; host) echo "Host key verification failed.";; net) echo "ssh: connect: timed out";; esac >&2; exit 1
+# Fake ssh. The key of a command decides the account; STUB_SSH picks an answer
+# for commands without a key.
+case "$*" in
+ "-G "*) echo "hostname $(echo "$2" | sed 's/^github-.*/github.com/')"; exit;;
+ *personal-key*) echo "Hi personal! You've" >&2; exit 1;;
+esac
+case "${STUB_SSH:-ok}" in ok) echo "Hi work-user! You've" ;; other) case "$*" in *IdentityFile*new-key*) echo "Hi work-user! You've" ;; *) echo "Hi someone! You've" ;; esac ;; denied) echo "git@x: Permission denied (publickey).";; host) echo "Host key verification failed.";; net) echo "ssh: connect: timed out";; esac >&2; exit 1
