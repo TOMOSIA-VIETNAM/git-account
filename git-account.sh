@@ -27,17 +27,17 @@ MARK='# git-work-account'
 
 say()  { printf '%s\n' "$*"; }
 ok()   { printf '  [OK]    %s\n' "$*"; }
-warn() { printf '  [CHÚ Ý] %s\n' "$*"; }
-bad()  { printf '  [LỖI]   %s\n' "$*"; }
-fix()  { printf '          Cách sửa: %s\n' "$*"; }
+warn() { printf '  [WARN]  %s\n' "$*"; }
+bad()  { printf '  [ERROR] %s\n' "$*"; }
+fix()  { printf '          Fix: %s\n' "$*"; }
 die()  { # die <message> [how to fix]
-  printf 'Lỗi: %s\n' "$1" >&2
-  if [ -n "${2:-}" ]; then printf 'Cách sửa: %s\n' "$2" >&2; fi
+  printf 'Error: %s\n' "$1" >&2
+  if [ -n "${2:-}" ]; then printf 'Fix: %s\n' "$2" >&2; fi
   exit 1
 }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; } # for commands shown to the user
 install_hint() { # install_hint <tool> <web page>
-  if [ "$(uname)" = Darwin ]; then printf 'brew install %s' "$1"; else printf 'cài %s theo %s' "$1" "$2"; fi
+  if [ "$(uname)" = Darwin ]; then printf 'brew install %s' "$1"; else printf 'install %s from %s' "$1" "$2"; fi
 }
 
 # Never "| grep -q" in this script: it exits on the first match, which can break
@@ -66,7 +66,7 @@ profile_files_by_depth() {
 ask() { # ask <variable> <prompt> <default>; "-" clears the default
   local ask_input
   if [ -n "$3" ]; then printf '%s [%s]: ' "$2" "$3"; else printf '%s: ' "$2"; fi
-  IFS= read -r ask_input || die "không đọc được dữ liệu nhập."
+  IFS= read -r ask_input || die "could not read the input."
   ask_input="${ask_input:-$3}"
   if [ "$ask_input" = - ]; then ask_input=''; fi
   printf -v "$1" '%s' "$ask_input"
@@ -86,7 +86,7 @@ ask_valid() { # ask_valid <check> <variable> <prompt> <default>
     ask "$2" "$3" "$4"
     ask_error="$("$1" "${!2}")"
     if [ -z "$ask_error" ]; then return; fi
-    say "  Chưa đúng: $ask_error"
+    say "  Invalid: $ask_error"
   done
 }
 
@@ -95,38 +95,38 @@ clean_host() {
   lower "${host%/}"
 }
 
-valid_yes_no()  { case "$1" in y|Y|yes|n|N|no) ;; *) say "hãy nhập y hoặc n." ;; esac; }
-valid_profile() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || say "chỉ gồm chữ không dấu, số, - và _."; }
+valid_yes_no()  { case "$1" in y|Y|yes|n|N|no) ;; *) say "please enter y or n." ;; esac; }
+valid_profile() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || say "use only letters a-z, digits, - and _."; }
 valid_login() {
   case "$1" in
-    '')    say "không được để trống." ;;
-    *@*)   say "đây là email; hãy nhập username." ;;
-    */*)   say "đây là đường dẫn; hãy nhập username." ;;
-    *)     [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || say "username không hợp lệ." ;;
+    '')    say "this cannot be empty." ;;
+    *@*)   say "this is an email; please enter the username." ;;
+    */*)   say "this is a path; please enter the username." ;;
+    *)     [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || say "this is not a valid username." ;;
   esac
 }
-valid_words() { local re='^[A-Za-z0-9._/ -]*$'; [[ "$1" =~ $re ]] || say "chỉ nhập tên org/group, không nhập cả URL."; }
-valid_host()  { [[ "$(clean_host "$1")" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?$ ]] || say "chỉ nhập tên miền, vd gitlab.com."; }
+valid_words() { local re='^[A-Za-z0-9._/ -]*$'; [[ "$1" =~ $re ]] || say "enter only the org/group name, not the whole URL."; }
+valid_host()  { [[ "$(clean_host "$1")" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?$ ]] || say "enter only the domain, e.g. gitlab.com."; }
 valid_remotes() {
   local remote re='^(https://|[A-Za-z0-9._-]+@)[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?$'
   # Checked before the unquoted expansion below, which would expand * and ?.
-  case "$1" in *[\*\?\[\]]*) say "không dùng các ký tự * ? [ ]"; return ;; esac
+  case "$1" in *[\*\?\[\]]*) say "the characters * ? [ ] are not allowed."; return ;; esac
   for remote in $(clean_remotes "$1"); do
-    if ! [[ "$remote" =~ $re ]]; then say "hãy dán URL repo, bắt đầu bằng https:// hoặc ten@may-chu:"; return; fi
+    if ! [[ "$remote" =~ $re ]]; then say "paste a repository URL that starts with https:// or user@host:"; return; fi
     case "$(lower "$remote")" in
-      *@github.com|*//github.com|*@gitlab.com|*//gitlab.com) say "GitHub và GitLab đã hỏi ở trên, chỉ nhập máy chủ khác."; return ;;
+      *@github.com|*//github.com|*@gitlab.com|*//gitlab.com) say "GitHub and GitLab were asked above; enter other servers only."; return ;;
     esac
   done
 }
-valid_name()  { [ -n "$1" ] || say "không được để trống."; }
-valid_email() { [[ "$1" =~ ^[^[:space:]@\<\>]+@[^[:space:]@\<\>]+\.[^[:space:]@\<\>]+$ ]] || say "email không hợp lệ."; }
+valid_name()  { [ -n "$1" ] || say "this cannot be empty."; }
+valid_email() { [[ "$1" =~ ^[^[:space:]@\<\>]+@[^[:space:]@\<\>]+\.[^[:space:]@\<\>]+$ ]] || say "this is not a valid email."; }
 valid_folder() {
   local path
   path="$(expand_home "$1")"
   case "$path" in
-    *[\*\?\[\]\\]*) say "đường dẫn không được chứa các ký tự * ? [ ] \\" ;;
+    *[\*\?\[\]\\]*) say "the path cannot contain * ? [ ] \\" ;;
     /*) ;;
-    *)  say "hãy nhập đường dẫn đầy đủ, bắt đầu bằng / hoặc ~/" ;;
+    *)  say "enter a full path that starts with / or ~/" ;;
   esac
 }
 valid_key() {
@@ -134,10 +134,10 @@ valid_key() {
   path="$(expand_home "$1")"
   case "$path" in
     '')         ;;
-    *.pub)      say "hãy chọn private key, không phải file .pub." ;;
-    *[\'\"%]*) say "đường dẫn không được chứa các ký tự ' \" %" ;;
-    /*)         [ -f "$path" ] && [ -r "$path" ] || say "không tìm thấy file $path. Nếu chưa có key, nhấn Ctrl+C rồi tạo bằng: ssh-keygen -t ed25519 -f $(quote "$path")" ;;
-    *)          say "hãy nhập đường dẫn đầy đủ, bắt đầu bằng / hoặc ~/" ;;
+    *.pub)      say "choose the private key, not the .pub file." ;;
+    *[\'\"%]*) say "the path cannot contain ' \" %" ;;
+    /*)         [ -f "$path" ] && [ -r "$path" ] || say "file $path not found. To create a key, press Ctrl+C and run: ssh-keygen -t ed25519 -f $(quote "$path")" ;;
+    *)          say "enter a full path that starts with / or ~/" ;;
   esac
 }
 
@@ -180,7 +180,7 @@ remove_shell_line() {
     if [ -f "$rc" ] && LC_ALL=C grep -aqF "$MARK" "$rc"; then
       # As bytes, or grep drops lines it takes for binary; status 1 means that
       # no other line is left.
-      LC_ALL=C grep -avF "$MARK" "$rc" > "$tmp" || [ $? -eq 1 ] || die "không đọc được $rc."
+      LC_ALL=C grep -avF "$MARK" "$rc" > "$tmp" || [ $? -eq 1 ] || die "could not read $rc."
       cat "$tmp" > "$rc"   # keeps permissions and symlinks
     fi
   done
@@ -190,8 +190,8 @@ add_shell_line() {
   local rc
   remove_shell_line
   if [ -z "$(shell_rcs)" ]; then
-    warn "Lệnh gac, gh và glab theo profile chỉ hỗ trợ zsh và bash; shell của bạn là ${SHELL:-không rõ}."
-    fix "gọi trực tiếp bằng: $CMD help"
+    warn "The gac command and per-profile gh/glab need zsh or bash; your shell is ${SHELL:-unknown}."
+    fix "call it directly: $CMD help"
     return
   fi
   while IFS= read -r rc; do
@@ -228,8 +228,8 @@ rebuild_includes() {
       done < <(git config --file "$file" --get-all workaccount.remote || true)
     done < <(profile_files)
   else
-    warn "Git cũ hơn 2.36: chỉ nhận diện theo thư mục, không theo remote."
-    fix "$(if [ "$(uname)" = Darwin ]; then printf 'brew install git'; else printf 'nâng cấp git lên 2.36 trở lên'; fi), rồi chạy: $CMD repair"
+    warn "Git is older than 2.36: profiles apply by folder only, not by remote."
+    fix "$(if [ "$(uname)" = Darwin ]; then printf 'brew install git'; else printf 'upgrade git to 2.36 or later'; fi), then run: $CMD repair"
   fi
 }
 
@@ -277,11 +277,11 @@ gh() {
   if [ -z "$profile" ]; then command gh "$@"; return; fi
   login="$(git config --file "$profile" workaccount.githublogin)"
   if [ -z "$login" ]; then
-    echo "gh: profile ${profile##*/} không có account GitHub. Thêm bằng: gac add" >&2
+    echo "gh: profile ${profile##*/} has no GitHub account. Add one with: gac add" >&2
     return 1
   fi
   token="$(command gh auth token -h github.com -u "$login")" || {
-    echo "gh: chưa đăng nhập account $login, hãy chạy: gh auth login" >&2
+    echo "gh: account $login is not logged in, run: gh auth login" >&2
     return 1
   }
   GH_TOKEN="$token" command gh "$@"
@@ -296,7 +296,7 @@ glab() {
     return
   fi
   if [ -z "$(git config --file "$profile" workaccount.gitlablogin)" ]; then
-    echo "glab: profile ${profile##*/} không có account GitLab. Thêm bằng: gac add" >&2
+    echo "glab: profile ${profile##*/} has no GitLab account. Add one with: gac add" >&2
     return 1
   fi
   # The system keyring holds one token per host for all profiles, so newer
@@ -336,11 +336,11 @@ case "$1" in
     answer="$(env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN \
       GLAB_CONFIG_DIR="$HOME/.git-work-account/glab/$2" \
       "$(git config --file "$conf" workaccount.glab)" auth git-credential get)" ;;
-  *) refuse "profile $2 không có account cho máy chủ này. Thêm bằng: gac add" ;;
+  *) refuse "profile $2 has no account for this server. Add one with: gac add" ;;
 esac
 case "$answer" in
   *password=?*) printf '%s\n' "$answer" ;;
-  *) refuse "chưa lấy được token của profile $2, hãy chạy: gac check $2" ;;
+  *) refuse "could not get the token of profile $2, run: gac check $2" ;;
 esac
 EOF
 
@@ -395,7 +395,7 @@ check_https() { # check_https <label> <repo> <provider> <profile> <host> <login>
   expected="$(helper_password "$3" "$4" "$5")"
   actual="$(git_password "$2" "$5")"
   if [ -n "$expected" ] && [ "$expected" = "$actual" ]; then ok "$1 push HTTPS: $6"
-  else bad "$1 push HTTPS không dùng account $6."; fix "$CMD repair"; return 1; fi
+  else bad "$1 push HTTPS does not use account $6."; fix "$CMD repair"; return 1; fi
 }
 
 check_ssh() { # check_ssh <label> <repo> <host> <login> <key> <page to add a key>
@@ -405,23 +405,23 @@ check_ssh() { # check_ssh <label> <repo> <host> <login> <key> <page to add a key
   got="$(printf '%s\n' "$output" | sed -nE 's/^Hi ([^!]*)!.*/\1/p; s/^Welcome to GitLab, @([^!]*)!.*/\1/p')"
   if [ -z "$got" ]; then
     last="$(printf '%s\n' "$output" | tail -1)"
-    warn "$1 push SSH: chưa xác định được account ($last)"
+    warn "$1 push SSH: could not tell which account is used ($last)"
     case "$output" in
       *'Host key verification failed'*)
-        fix "chạy: ssh -T git@${3%%:*} rồi gõ yes, sau đó: $CMD check" ;;
+        fix "run: ssh -T git@${3%%:*} and type yes, then: $CMD check" ;;
       *'Permission denied'*)
         if [ -n "$5" ]; then
-          fix "nếu key có mật khẩu, chạy: ssh-add $(quote "$5")"
-          fix "nếu chưa đăng ký key, chạy: ssh-keygen -y -f $(quote "$5") rồi dán kết quả vào $6"
+          fix "if the key has a passphrase, run: ssh-add $(quote "$5")"
+          fix "if the key is not registered yet, run: ssh-keygen -y -f $(quote "$5") and paste the output into $6"
         else
-          fix "nếu cần dùng URL git@, chạy: $CMD add, nhập lại tên profile này rồi điền SSH key"
+          fix "if you need git@ URLs, run: $CMD add, enter this profile name again and fill in the SSH key"
         fi ;;
-      *) fix "kiểm tra mạng/VPN, rồi chạy: $CMD check" ;;
+      *) fix "check your network/VPN, then run: $CMD check" ;;
     esac
   elif same_login "$got" "$4"; then ok "$1 push SSH: $got"
   else
-    bad "$1 push SSH đang dùng account $got, cần $4."
-    fix "chạy: $CMD add, nhập lại tên profile này rồi chọn SSH key của $4"
+    bad "$1 push SSH uses account $got, expected $4."
+    fix "run: $CMD add, enter this profile name again and choose the SSH key of $4"
     return 1
   fi
 }
@@ -436,8 +436,8 @@ check_profile() { # check_profile <file>
     -c user.email="$email" var GIT_AUTHOR_IDENT | sed 's/>.*/>/')"
   say "[$profile] $folder"
   if [ ! -d "$folder" ]; then
-    bad "Thư mục không còn tồn tại."
-    fix "tạo lại: mkdir -p $(quote "$folder"), hoặc đổi thư mục: $CMD add, hoặc bỏ profile: $CMD remove $profile"
+    bad "The folder no longer exists."
+    fix "create it again: mkdir -p $(quote "$folder"), or change the folder: $CMD add, or remove the profile: $CMD remove $profile"
     return 1
   fi
 
@@ -446,7 +446,7 @@ check_profile() { # check_profile <file>
   got="$(git -C "$tmp" var GIT_AUTHOR_IDENT 2>/dev/null | sed 's/>.*/>/')" || true
   if [ "$got" = "$want" ]; then ok "Commit: $got"
   else
-    bad "Commit đang ra '$got', cần '$want'."
+    bad "Commits are made as '$got', expected '$want'."
     if [ -n "${GIT_AUTHOR_NAME:-}${GIT_AUTHOR_EMAIL:-}" ]; then fix "unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL"
     else fix "$CMD repair"; fi
     failed=1
@@ -456,26 +456,26 @@ check_profile() { # check_profile <file>
   if [ -n "$login" ]; then
     cli="$(get "$file" workaccount.gh)"
     if [ -z "$cli" ]; then
-      warn "GitHub: chưa có gh nên chưa khoá account cho PR."
-      fix "$(install_hint gh https://cli.github.com), rồi: gh auth login, rồi: $CMD repair"
+      warn "GitHub: gh is not installed, so the account for PRs is not pinned."
+      fix "$(install_hint gh https://cli.github.com), then: gh auth login, then: $CMD repair"
     elif ! token="$("$cli" auth token -h github.com -u "$login" 2>/dev/null)"; then
       if "$cli" auth token --help 2>/dev/null | grep -- --user >/dev/null; then
-        bad "GitHub: gh chưa đăng nhập $login."
+        bad "GitHub: gh is not logged in as $login."
         got="$("$cli" config get -h github.com user 2>/dev/null || true)"
-        fix "gh auth login --hostname github.com (chọn account $login trên trình duyệt)"
-        if [ -n "$got" ]; then fix "sau đó trả account mặc định về như cũ: gh auth switch -u $got"; fi
-        fix "cuối cùng: $CMD repair && $CMD check $profile"
+        fix "gh auth login --hostname github.com (choose account $login in the browser)"
+        if [ -n "$got" ]; then fix "then restore your default account: gh auth switch -u $got"; fi
+        fix "finally: $CMD repair && $CMD check $profile"
       else
-        bad "GitHub: gh cũ hơn 2.40, không chọn được account."
-        fix "$(if [ "$(uname)" = Darwin ]; then printf 'brew upgrade gh'; else printf 'nâng cấp gh theo https://cli.github.com'; fi), rồi: $CMD check $profile"
+        bad "GitHub: gh is older than 2.40 and cannot select an account."
+        fix "$(if [ "$(uname)" = Darwin ]; then printf 'brew upgrade gh'; else printf 'upgrade gh from https://cli.github.com'; fi), then: $CMD check $profile"
       fi
       failed=1
     else
       got="$(github_login_of "$cli" "$token")"
       if same_login "$got" "$login"; then ok "GitHub gh: $got"
       else
-        bad "GitHub: không xác nhận được account $login (token hết hạn hoặc mất mạng)."
-        fix "nếu mạng vẫn bình thường: gh auth login --hostname github.com (chọn $login), rồi: $CMD repair && $CMD check $profile"
+        bad "GitHub: could not verify account $login (expired token or no network)."
+        fix "if the network is fine: gh auth login --hostname github.com (choose $login), then: $CMD repair && $CMD check $profile"
         failed=1
       fi
       check_https GitHub "$tmp" github "$profile" github.com "$login" || failed=1
@@ -488,18 +488,18 @@ check_profile() { # check_profile <file>
     host="$(get "$file" workaccount.gitlabhost)"
     cli="$(get "$file" workaccount.glab)"
     if [ -z "$cli" ]; then
-      warn "GitLab: chưa có glab nên chưa khoá account cho MR."
-      fix "$(install_hint glab https://gitlab.com/gitlab-org/cli), rồi: $CMD repair, rồi: $CMD check $profile"
+      warn "GitLab: glab is not installed, so the account for MRs is not pinned."
+      fix "$(install_hint glab https://gitlab.com/gitlab-org/cli), then: $CMD repair, then: $CMD check $profile"
     else
       got="$(gitlab_login_of "$cli" "$profile" "$host")"
       # Only a terminal that has loaded shell.sh stores the login per profile.
-      glab_login="mở terminal mới, chạy: cd $(quote "$folder") && glab auth login --hostname $host && $CMD repair && $CMD check $profile"
+      glab_login="open a new terminal and run: cd $(quote "$folder") && glab auth login --hostname $host && $CMD repair && $CMD check $profile"
       if [ -z "$got" ]; then
-        bad "GitLab: chưa xác nhận được $login (chưa đăng nhập, token hết hạn hoặc mất mạng)."
+        bad "GitLab: could not verify $login (not logged in, expired token or no network)."
         fix "$glab_login"
         failed=1
       elif ! same_login "$got" "$login"; then
-        bad "GitLab: glab đang đăng nhập $got, cần $login."
+        bad "GitLab: glab is logged in as $got, expected $login."
         fix "$glab_login"
         failed=1
       else
@@ -517,8 +517,8 @@ check_profile() { # check_profile <file>
     [ "$(git -C "$repo" config workaccount.profile 2>/dev/null || true)" = "$profile" ] || continue
     got="$(git -C "$repo" config user.email || true)"
     if [ "$got" != "$email" ]; then
-      warn "Repo dùng email khác: $repo ($got)"
-      fix "bỏ qua nếu cố ý; nếu không: git -C $(quote "$repo") config --local user.name $(quote "$(get "$file" user.name)") && git -C $(quote "$repo") config --local user.email $(quote "$email")"
+      warn "Repository uses another email: $repo ($got)"
+      fix "ignore if intended; otherwise: git -C $(quote "$repo") config --local user.name $(quote "$(get "$file" user.name)") && git -C $(quote "$repo") config --local user.email $(quote "$email")"
     fi
   done < <(find "$folder" -maxdepth 4 -name node_modules -prune -o -name .git -prune -print 2>/dev/null)
   return "$failed"
@@ -526,9 +526,9 @@ check_profile() { # check_profile <file>
 
 check() { # check [profile]
   local file failed=0
-  [ -n "$(profile_files)" ] || die "chưa có profile nào." "$CMD add"
+  [ -n "$(profile_files)" ] || die "there are no profiles yet." "$CMD add"
   if [ -n "${1:-}" ]; then
-    [ -f "$PROFILES/$1" ] || die "không có profile '$1'." "xem tên các profile bằng: $CMD list"
+    [ -f "$PROFILES/$1" ] || die "there is no profile '$1'." "list the profiles with: $CMD list"
     check_profile "$PROFILES/$1" || failed=1
     return "$failed"
   fi
@@ -557,10 +557,10 @@ check_conflicts() { # check_conflicts <profile> <folder> <patterns>
   while IFS= read -r file; do
     if [ "${file##*/}" = "$1" ]; then continue; fi
     other="$(get "$file" workaccount.folder)"; theirs="$(lower "$other")"
-    if [ "$mine" = "$theirs" ]; then die "thư mục đã thuộc profile ${file##*/}: $other" "sửa profile đó: $CMD add rồi nhập tên ${file##*/}; hoặc bỏ nó: $CMD remove ${file##*/}"; fi
+    if [ "$mine" = "$theirs" ]; then die "the folder already belongs to profile ${file##*/}: $other" "edit that profile: $CMD add and enter ${file##*/}; or remove it: $CMD remove ${file##*/}"; fi
     while IFS= read -r pattern; do
       if [ -n "$pattern" ] && printf '%s\n' "$3" | grep -ixF -- "$pattern" >/dev/null; then
-        die "remote $pattern đã thuộc profile ${file##*/}." "bỏ org/group đó khỏi một trong hai profile bằng: $CMD add"
+        die "remote $pattern already belongs to profile ${file##*/}." "remove that org/group from one of the two profiles with: $CMD add"
       fi
     done < <(git config --file "$file" --get-all workaccount.remote || true)
   done < <(profile_files)
@@ -709,11 +709,11 @@ store_self() {
 require_installable() {
   local installed
   [ -f "$0" ] && [ -n "$(version_of "$0")" ] ||
-    die "script phải được chạy từ một file." "tải file về rồi chạy: bash $SCRIPT_NAME"
+    die "the script must be run from a file." "download the file, then run: bash $SCRIPT_NAME"
   if [ -f "$SELF" ]; then
     installed="$(version_of "$SELF")"
     [ "${installed:-0}" -le "$VERSION" ] ||
-      die "máy đang có bản $installed, mới hơn file này (bản $VERSION)." "dùng bản đã cài: $CMD add"
+      die "version $installed is installed, newer than this file (version $VERSION)." "use the installed version: $CMD add"
   fi
 }
 
@@ -726,20 +726,20 @@ install_system() {
   if [ -z "$template" ] || [ "$template" = "$TEMPLATE_REF" ]; then
     git config --global init.templateDir "$TEMPLATE_REF"
   else
-    warn "Máy đã có init.templateDir ($template) nên bỏ qua bước ghi config local khi clone. Luật theo thư mục vẫn có tác dụng."
-    fix "không bắt buộc; nếu không cần template cũ: git config --global --unset init.templateDir && $CMD repair"
+    warn "init.templateDir is already set ($template), so clones will not get a local identity. The folder rules still apply."
+    fix "optional; if you do not need the old template: git config --global --unset init.templateDir && $CMD repair"
   fi
   add_shell_line
 }
 
 # Applies this version to every profile without asking anything.
 repair() {
-  [ -n "$(profile_files)" ] || die "chưa có profile nào." "$CMD add"
+  [ -n "$(profile_files)" ] || die "there are no profiles yet." "$CMD add"
   require_installable
   write_files
   write_all_profiles
   install_system
-  say "Đã cài lại lệnh gac bản $VERSION và $(profile_files | wc -l | tr -d ' ') profile."
+  say "Reinstalled gac version $VERSION and $(profile_files | wc -l | tr -d ' ') profile(s)."
 }
 
 fetch_source() { # fetch_source <source> <output file>
@@ -750,32 +750,32 @@ fetch_source() { # fetch_source <source> <output file>
   git init -q "$WORK/source" 2>/dev/null
   git -C "$WORK/source" remote add origin "$url"
   git -C "$WORK/source" fetch -q --depth 1 origin HEAD ||
-    die "không tải được từ $url." "kiểm tra mạng và quyền đọc repo bằng: git ls-remote $(quote "$url")"
+    die "could not download from $url." "check the network and your read access with: git ls-remote $(quote "$url")"
   git -C "$WORK/source" show "FETCH_HEAD:$path" > "$2" 2>/dev/null ||
-    die "repo $url không có file $path." "chỉ rõ đường dẫn: $CMD update $(quote "$url#duong/dan/$SCRIPT_NAME")"
+    die "repository $url has no file $path." "give the path: $CMD update $(quote "$url#path/to/$SCRIPT_NAME")"
 }
 
 update() { # update [source]
   local source="${1:-}" new="$WORK/$SCRIPT_NAME" version
-  [ -f "$SELF" ] || die "chưa cài lệnh gac." "bash $(quote "$0")"
+  [ -f "$SELF" ] || die "gac is not installed yet." "bash $(quote "$0")"
   source="$(expand_home "$source")"
   if [ -f "$source" ]; then source="$(cd "$(dirname "$source")" && pwd -P)/${source##*/}"; fi
   if [ -z "$source" ]; then source="$(get "$SETTINGS" update.source)"; fi
   if [ -z "$source" ]; then source="$UPDATE_SOURCE"; fi
-  [ -n "$source" ] || die "chưa biết tải bản mới từ đâu." "$CMD update <URL git hoặc đường dẫn file> (chỉ cần nhập lần đầu)"
-  say "Nguồn cập nhật: $source"
+  [ -n "$source" ] || die "no update source is set." "$CMD update <Git URL or file path> (needed only once)"
+  say "Update source: $source"
   fetch_source "$source" "$new"
   version="$(version_of "$new")"
   [ -n "$version" ] && bash -n "$new" 2>/dev/null ||
-    die "file tải về không phải script gac hợp lệ; bản đang cài vẫn giữ nguyên." "báo người quản lý script, hoặc đổi nguồn: $CMD update <nguồn khác>"
+    die "the downloaded file is not a valid gac script; the installed version was kept." "tell the maintainer of the script, or use another source: $CMD update <other source>"
   [ "$version" -ge "$VERSION" ] ||
-    die "nguồn cập nhật có bản $version, cũ hơn bản đang cài ($VERSION); không thay đổi gì."
+    die "the update source has version $version, older than the installed one ($VERSION); nothing was changed."
   if cmp -s "$new" "$SELF"; then
-    say "Đang là bản mới nhất ($VERSION)."
+    say "Already up to date (version $VERSION)."
   else
     # The new version installs itself, so it can also change what it installs.
-    bash "$new" repair || die "cập nhật chưa xong." "$CMD repair"
-    say "Đã cập nhật: bản $VERSION -> $version. Mở terminal mới để dùng."
+    bash "$new" repair || die "the update did not finish." "$CMD repair"
+    say "Updated: version $VERSION -> $version. Open a new terminal to use it."
   fi
   if [ -n "${1:-}" ]; then git config --file "$SETTINGS" update.source "$source"; fi
 }
@@ -784,27 +784,27 @@ install() {
   local profile file folder gh_login gh_orgs='' gl_login gl_host='' gl_groups='' others name email key answer
   local patterns value answers="$WORK/answers"
   require_installable
-  say "Mỗi công ty là một profile. Nhấn Enter để lấy giá trị trong [ ], nhập - để xoá giá trị đó."
-  if [ -n "$(profile_files)" ]; then say "Profile đang có: $(profile_files | sed 's#.*/##' | tr '\n' ' ')"; fi
+  say "Each company is one profile. Press Enter to accept the value in [ ], or enter - to clear it."
+  if [ -n "$(profile_files)" ]; then say "Existing profiles: $(profile_files | sed 's#.*/##' | tr '\n' ' ')"; fi
 
-  title "Dự án"
-  ask_valid valid_profile profile "Tên profile, tự đặt, viết liền (vd acme)" ""
+  title "Project"
+  ask_valid valid_profile profile "Profile name, your choice, no spaces (e.g. acme)" ""
   profile="$(lower "$profile")"
   file="$PROFILES/$profile"
-  ask_valid valid_folder folder "Thư mục chứa các dự án của công ty này (vd ~/Projects/acme)" "$(get "$file" workaccount.folder)"
+  ask_valid valid_folder folder "Folder that holds this company's projects (e.g. ~/Projects/acme)" "$(get "$file" workaccount.folder)"
   folder="$(expand_home "$folder")"
 
   while :; do
     title "GitHub"
     gh_login="$(get "$file" workaccount.githublogin)"
     value=n; if [ -n "$gh_login" ] || [ ! -f "$file" ]; then value=y; fi
-    ask_valid valid_yes_no answer "Công ty này có repo trên github.com không? (y/n)" "$value"
+    ask_valid valid_yes_no answer "Does this company have repositories on github.com? (y/n)" "$value"
     if is_yes "$answer"; then
-      say "  Username là tên trong github.com/<username>, không phải email."
-      ask_valid valid_login gh_login "GitHub username (vd lan-acme)" "$gh_login"
+      say "  The username is the name in github.com/<username>, not an email."
+      ask_valid valid_login gh_login "GitHub username (e.g. lan-acme)" "$gh_login"
       value="$(get "$file" workaccount.githuborgs)"
-      say "  Org là phần ngay sau github.com/ trong URL repo: github.com/Acme-Inc/web thì org là Acme-Inc."
-      ask_valid valid_words gh_orgs "GitHub org, đúng chữ hoa/thường, nhiều org thì cách nhau bằng dấu cách (không có thì Enter)" "$value"
+      say "  The org comes right after github.com/ in a repository URL: for github.com/Acme-Inc/web it is Acme-Inc."
+      ask_valid valid_words gh_orgs "GitHub org, case-sensitive, separate several with spaces (Enter if none)" "$value"
     else
       gh_login=''
     fi
@@ -812,49 +812,49 @@ install() {
     title "GitLab"
     gl_login="$(get "$file" workaccount.gitlablogin)"
     value=n; if [ -n "$gl_login" ]; then value=y; fi
-    ask_valid valid_yes_no answer "Công ty này có repo trên GitLab không, kể cả GitLab riêng? (y/n)" "$value"
+    ask_valid valid_yes_no answer "Does this company have repositories on GitLab, including a self-hosted one? (y/n)" "$value"
     if is_yes "$answer"; then
       value="$(get "$file" workaccount.gitlabhost)"
-      say "  Địa chỉ là tên miền trong URL repo: git@gitlab.example.com:team/web.git thì địa chỉ là gitlab.example.com."
-      ask_valid valid_host gl_host "Địa chỉ GitLab" "${value:-gitlab.com}"
+      say "  The address is the domain in a repository URL: for git@gitlab.example.com:team/web.git it is gitlab.example.com."
+      ask_valid valid_host gl_host "GitLab address" "${value:-gitlab.com}"
       gl_host="$(clean_host "$gl_host")"
-      say "  Username là tên sau dấu @ ở trang cá nhân GitLab, không phải email."
-      ask_valid valid_login gl_login "GitLab username (vd lan.nguyen)" "$gl_login"
-      say "  Group là phần ngay sau địa chỉ trong URL repo: với ví dụ trên, group là team."
-      ask_valid valid_words gl_groups "GitLab group, đúng chữ hoa/thường, nhiều group thì cách nhau bằng dấu cách (không có thì Enter)" "$(get "$file" workaccount.gitlabgroups)"
+      say "  The username comes after the @ on your GitLab profile page; it is not an email."
+      ask_valid valid_login gl_login "GitLab username (e.g. lan.nguyen)" "$gl_login"
+      say "  The group comes right after the address in a repository URL: in the example above it is team."
+      ask_valid valid_words gl_groups "GitLab group, case-sensitive, separate several with spaces (Enter if none)" "$(get "$file" workaccount.gitlabgroups)"
     else
       gl_login=''
     fi
     if [ -n "$gh_login$gl_login" ]; then break; fi
-    say "  Cần ít nhất một account GitHub hoặc GitLab, mời nhập lại."
+    say "  At least one GitHub or GitLab account is needed, please try again."
   done
 
-  title "Máy chủ Git khác"
-  say "  Chỉ cần khi công ty có repo ở nơi khác như Backlog, Bitbucket. Dán URL của một repo bất kỳ ở đó."
-  ask_valid valid_remotes others "URL repo, nhiều máy chủ thì cách nhau bằng dấu cách (không có thì Enter)" "$(get "$file" workaccount.otherremotes)"
+  title "Other Git servers"
+  say "  Only needed if the company has repositories elsewhere, such as Backlog or Bitbucket. Paste the URL of any repository there."
+  ask_valid valid_remotes others "Repository URL, separate several servers with spaces (Enter if none)" "$(get "$file" workaccount.otherremotes)"
   others="$(clean_remotes "$others")"
 
   title "Commit"
   value="$(get "$file" user.name)"
-  ask_valid valid_name name "Tên hiện trong commit" "${value:-${gh_login:-$gl_login}}"
-  ask_valid valid_email email "Email hiện trong commit (vd ten@example.com)" "$(get "$file" user.email)"
+  ask_valid valid_name name "Name shown in commits" "${value:-${gh_login:-$gl_login}}"
+  ask_valid valid_email email "Email shown in commits (e.g. name@example.com)" "$(get "$file" user.email)"
 
   title "SSH key"
-  say "  Là đường dẫn tới file private key (không có đuôi .pub), dùng khi URL repo bắt đầu bằng git@."
-  say "  Khi điền key, git trong profile này bỏ qua ~/.ssh/config. Nếu cần file đó (ProxyJump, Host alias) thì nhấn Enter."
-  ask_valid valid_key key "Đường dẫn SSH key (vd ~/.ssh/id_acme, không dùng thì Enter)" "$(get "$file" workaccount.sshkey)"
+  say "  The path to a private key file (no .pub), used when a repository URL starts with git@."
+  say "  With a key, Git ignores ~/.ssh/config in this profile. Press Enter instead if you need that file (ProxyJump, Host alias)."
+  ask_valid valid_key key "SSH key path (e.g. ~/.ssh/id_acme, Enter if unused)" "$(get "$file" workaccount.sshkey)"
   key="$(expand_home "$key")"
 
   say ""
   say "  Profile : $profile"
-  say "  Thư mục : $folder"
-  if [ -n "$gh_login" ]; then say "  GitHub  : $gh_login (org: ${gh_orgs:-không có})"; fi
-  if [ -n "$gl_login" ]; then say "  GitLab  : $gl_login @ $gl_host (group: ${gl_groups:-không có})"; fi
-  if [ -n "$others" ]; then say "  Khác    : $others"; fi
+  say "  Folder  : $folder"
+  if [ -n "$gh_login" ]; then say "  GitHub  : $gh_login (org: ${gh_orgs:-none})"; fi
+  if [ -n "$gl_login" ]; then say "  GitLab  : $gl_login @ $gl_host (group: ${gl_groups:-none})"; fi
+  if [ -n "$others" ]; then say "  Others  : $others"; fi
   say "  Commit  : $name <$email>"
-  say "  SSH key : ${key:-dùng key mặc định của máy}"
-  ask answer "Đúng chưa? (y/n)" ""
-  case "$answer" in y|Y|yes) ;; *) die "đã huỷ, chưa thay đổi gì." "chạy lại rồi trả lời y ở bước cuối" ;; esac
+  say "  SSH key : ${key:-the default key of this machine}"
+  ask answer "Is this correct? (y/n)" ""
+  case "$answer" in y|Y|yes) ;; *) die "cancelled, nothing was changed." "run it again and answer y at the last step" ;; esac
 
   set_answer() { if [ -n "$2" ]; then git config --file "$answers" "$1" "$2"; fi; }
   set_answer user.name "$name"
@@ -873,7 +873,7 @@ install() {
   fi
   patterns="$(profile_patterns "$answers")"
   if [ -d "$folder" ]; then folder="$(cd "$folder" && /bin/pwd -P)"; fi
-  case "$folder" in /|"$HOME"|"$HOME/"|"$(cd "$HOME" && /bin/pwd -P)") die "không dùng cả thư mục HOME hoặc /, hãy chọn thư mục riêng." ;; esac
+  case "$folder" in /|"$HOME"|"$HOME/"|"$(cd "$HOME" && /bin/pwd -P)") die "the whole HOME folder or / cannot be used, choose a separate folder." ;; esac
   # Checked before creating the folder, and again on its resolved path.
   check_conflicts "$profile" "$folder" "$patterns"
   mkdir -p "$folder"
@@ -890,14 +890,14 @@ install() {
   install_system
 
   say ""
-  say "Đã cài. Mở terminal mới để dùng lệnh $CMD, gh và glab."
+  say "Installed. Open a new terminal to use $CMD, gh and glab."
   say ""
   check "$profile"
 }
 
 list() {
   local file
-  [ -n "$(profile_files)" ] || { say "Chưa có profile nào."; return; }
+  [ -n "$(profile_files)" ] || { say "There are no profiles yet."; return; }
   while IFS= read -r file; do
     say "[${file##*/}] $(get "$file" workaccount.folder)"
     say "  Commit: $(get "$file" user.name) <$(get "$file" user.email)>"
@@ -909,16 +909,16 @@ list() {
 remove() { # remove <profile>|--all
   local target="${1:-}"
   case "$target" in
-    '')    die "chưa ghi tên profile." "$CMD remove <profile>, hoặc gỡ toàn bộ: $CMD remove --all" ;;
+    '')    die "the profile name is missing." "$CMD remove <profile>, or remove everything: $CMD remove --all" ;;
     --all) ;;
-    *)     [[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && [ -f "$PROFILES/$target" ] || die "không có profile '$target'." "xem tên các profile bằng: $CMD list"
+    *)     [[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && [ -f "$PROFILES/$target" ] || die "there is no profile '$target'." "list the profiles with: $CMD list"
            rm -f "${PROFILES:?}/${target:?}"
            rm -rf "${DIR:?}/glab/${target:?}" ;;
   esac
   if [ "$target" != --all ] && [ -n "$(profile_files)" ]; then
     write_all_profiles
     rebuild_includes
-    say "Đã gỡ profile $target."
+    say "Removed profile $target."
   else
     remove_includes
     if [ "$(git config --global init.templateDir || true)" = "$TEMPLATE_REF" ]; then
@@ -926,22 +926,22 @@ remove() { # remove <profile>|--all
     fi
     remove_shell_line
     rm -rf "${HOME:?}/.git-work-account"
-    say "Đã gỡ toàn bộ."
+    say "Removed everything."
   fi
-  say "Repo đã clone vẫn giữ user.name/user.email trong config local."
+  say "Cloned repositories keep user.name/user.email in their local config."
 }
 
 usage() {
   cat <<EOF
-gac bản $VERSION - khoá account Git, GitHub, GitLab theo thư mục.
+gac version $VERSION - pins Git, GitHub and GitLab accounts to folders.
 
-  $CMD add                Thêm profile, hoặc sửa profile đã có (nhập lại đúng tên)
-  $CMD list               Liệt kê các profile
-  $CMD check [profile]    Kiểm tra đang dùng đúng account chưa, kèm cách sửa
-  $CMD repair             Cài lại từ các giá trị đã nhập, không hỏi lại
-  $CMD update [nguồn]     Cập nhật lên bản mới, giữ nguyên các profile
-  $CMD remove <profile>   Gỡ một profile (--all để gỡ toàn bộ)
-  $CMD help               Xem hướng dẫn này
+  $CMD add                Add a profile, or edit one by entering its name again
+  $CMD list               List the profiles
+  $CMD check [profile]    Check that the right accounts are used, and how to fix them
+  $CMD repair             Reinstall from the saved answers, without asking again
+  $CMD update [source]    Update to the latest version, keeping the profiles
+  $CMD remove <profile>   Remove a profile (--all removes everything)
+  $CMD help               Show this help
 EOF
 }
 
@@ -949,7 +949,7 @@ main() {
   local command="${1:-}"
   CMD="$(gac_command)"
   command -v git >/dev/null ||
-    die "chưa cài git." "$(if [ "$(uname)" = Darwin ]; then printf 'xcode-select --install'; else printf 'cài git bằng trình quản lý gói của máy'; fi)"
+    die "git is not installed." "$(if [ "$(uname)" = Darwin ]; then printf 'xcode-select --install'; else printf 'install git with your package manager'; fi)"
   WORK="$(mktemp -d)"
   trap 'rm -rf "${WORK:?}"' EXIT
   if [ -z "$command" ]; then
@@ -964,7 +964,7 @@ main() {
     update)           update "${2:-}" ;;
     remove|uninstall) remove "${2:-}" ;;
     help)             usage ;;
-    *)                die "không có lệnh: $command" "xem các lệnh bằng: $CMD help" ;;
+    *)                die "unknown command: $command" "see the commands with: $CMD help" ;;
   esac
 }
 
