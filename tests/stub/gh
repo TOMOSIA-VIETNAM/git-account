@@ -1,10 +1,21 @@
 #!/bin/sh
+# Fake gh. ~/gh-accounts lists the accounts, ~/gh-active names the active one;
+# STUB_LOGIN is the account that a login ends up with.
+accounts="$HOME/gh-accounts"; [ -f "$accounts" ] || printf 'work-user\npersonal\n' > "$accounts"
+active="$HOME/gh-active"; [ -f "$active" ] || echo personal > "$active"
 [ -n "$STUB_NOLOGIN" ] && [ "$1 $2" = "auth token" ] && [ "$3" != --help ] && { echo "no oauth token" >&2; exit 1; }
+for last; do :; done
 case "$*" in
  "auth token --help") echo "  -u, --user string";;
- "auth token "*) for a; do l=$a; done; echo "tok-$l";;
+ "auth token "*) echo "tok-$last";;
+ "auth status"*) while read -r a; do echo "  ✓ Logged in to github.com account $a (keyring)"; done < "$accounts";;
+ "auth login"*) [ -n "$STUB_LOGIN" ] || exit 1
+   git config --global credential.https://github.com.helper "!echo password=personal"
+   echo "$STUB_LOGIN" >> "$accounts"; echo "$STUB_LOGIN" > "$active";;
+ "auth switch"*) echo "$last" > "$active";;
  "auth git-credential get") cat >/dev/null; printf 'username=x\npassword=%s\n' "$GH_TOKEN";;
  "api user"*) echo "${GH_TOKEN#tok-}";;
- "config get"*) echo personal;;
+ "config get"*user) cat "$active";;
+ "config get"*) echo ssh;;
  *) echo "gh-as:${GH_TOKEN:-default}";;
 esac

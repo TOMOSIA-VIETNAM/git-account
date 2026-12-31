@@ -1,2 +1,29 @@
 #!/bin/sh
-case "${STUB_SSH:-ok}" in ok) echo "Hi work-user! You've" ;; other) echo "Hi someone! You've";; denied) echo "git@x: Permission denied (publickey).";; host) echo "Host key verification failed.";; net) echo "ssh: connect: timed out";; esac >&2; exit 1
+# Fake ssh. An account is found like this: <key>.account next to the key in use,
+# else ~/ssh-default/<host> for commands without a key, else STUB_SSH.
+for last; do :; done
+host="${last#*@}"; key=''; config=''
+case "$*" in
+  "-G "*) case "$2" in github-*) echo "hostname github.com" ;; gh443) echo "hostname ssh.github.com" ;; *) echo "hostname $2" ;; esac
+    [ -f "$HOME/ssh-default/$2.key" ] && sed 's/^/identityfile /' "$HOME/ssh-default/$2.key"
+    exit ;;
+esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -F) config="$2"; shift ;;
+    IdentityFile=*) key="${1#IdentityFile=}"; key="${key#\"}"; key="${key%\"}" ;;
+  esac
+  shift
+done
+if [ -z "$key" ] && [ -n "$config" ] && [ "$config" != /dev/null ]; then
+  key="$(awk -v h="$host" '$1 == "Match" { gsub(/"/, "", $3); on = index("," $3 ",", "," h ",") } on && $1 == "IdentityFile" { gsub(/"/, "", $2); print $2; exit }' "$config")"
+fi
+account=''
+if [ -n "$key" ]; then [ -f "$key.account" ] && account="$(cat "$key.account")"
+elif [ -f "$HOME/ssh-default/$host" ]; then account="$(cat "$HOME/ssh-default/$host")"; fi
+if [ -n "$account" ] && [ "$account" != denied ]; then echo "Hi $account! You've" >&2; exit 1; fi
+case "${account:-${STUB_SSH:-ok}}" in
+  ok) echo "Hi work-user! You've" ;; other) echo "Hi someone! You've" ;;
+  denied) echo "git@x: Permission denied (publickey)." ;; host) echo "Host key verification failed." ;; net) echo "ssh: connect: timed out" ;;
+esac >&2
+exit 1
