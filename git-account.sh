@@ -558,7 +558,7 @@ check_profile() { # check_profile <file>
     [ "$(git -C "$repo" config workaccount.profile 2>/dev/null || true)" = "$profile" ] || continue
     got="$(git -C "$repo" config user.email || true)"
     if [ "$got" != "$email" ]; then
-      warn "$(tilde "$repo") commits as $got, its own setting. Fine if intended."
+      warn "$(tilde "$repo") commits as $(printf '%s' "$got" | LC_ALL=C tr -d '[:cntrl:]'), its own setting. Fine if intended."
       fix "git -C $(quote "$repo") config --local user.name $(quote "$(get "$file" user.name)") && git -C $(quote "$repo") config --local user.email $(quote "$email")"
     fi
   done < <(find "$folder" -maxdepth 4 -name node_modules -prune -o -name .git -prune -print 2>/dev/null)
@@ -673,8 +673,6 @@ credential_urls() { # credential_urls <file>
   if [ -n "$(get "$1" workaccount.gitlablogin)" ]; then say "https://$(get "$1" workaccount.gitlabhost)"; fi
 }
 
-# Writes a profile from the answers in <file>, which may be the installed
-# profile itself: everything else in it is derived again.
 # Prints the key for GitLab: its own, or the one of the profile. "default" means
 # that GitLab works without a key of its own.
 gitlab_key() { # gitlab_key <key> <GitLab key>
@@ -684,36 +682,43 @@ gitlab_key() { # gitlab_key <key> <GitLab key>
 # Writes the SSH settings of a profile that has keys. ~/.ssh/config is not read
 # for the profile's own servers, since the keys it names would be tried as well;
 # it still applies to every other server and to Host aliases.
-write_ssh_config() { # write_ssh_config <profile file> <output>
-  local key gl_key gl_host='' hosts='' own='' server
+write_ssh_config() { # write_ssh_config <profile file>
+  local key gl_key gl_host='' hosts='' own server
   key="$(get "$1" workaccount.sshkey)"
   if [ -n "$(get "$1" workaccount.gitlablogin)" ]; then
     gl_host="$(get "$1" workaccount.gitlabhost)"; gl_host="${gl_host%%:*}"
     gl_key="$(gitlab_key "$key" "$(get "$1" workaccount.gitlabsshkey)")"
+    # The server to use where port 22 is blocked.
+    if [ "$gl_host" = gitlab.com ]; then gl_host='gitlab.com,altssh.gitlab.com'; fi
+    if [ -z "$gl_key" ]; then gl_host=''; fi
   fi
   if [ -n "$key" ]; then
-    if [ -n "$(get "$1" workaccount.githublogin)" ]; then hosts='github.com ssh.github.com'; fi
+    if [ -n "$(get "$1" workaccount.githublogin)" ]; then hosts='github.com,*.github.com'; fi
     for server in $(get "$1" workaccount.otherremotes); do
-      case "$server" in https://*) ;; *) hosts="$hosts ${server##*@}" ;; esac
+      case "$server" in https://*) ;; *) server="${server##*@}"; hosts="$hosts${hosts:+,}${server%%:*}" ;; esac
     done
-    if [ -n "$hosts" ]; then own="$hosts"; say "Host $hosts"; say "  IdentityFile \"$key\""; fi
   fi
-  if [ -n "$gl_host" ] && [ -n "$gl_key" ]; then
-    own="$own $gl_host"; say "Host $gl_host"; say "  IdentityFile \"$gl_key\""
+  own="$hosts${hosts:+${gl_host:+,}}$gl_host"
+  # "Match host" ignores case, unlike "Host".
+  if [ -n "$hosts" ]; then say "Match host \"$hosts\""; say "  IdentityFile \"$key\""; fi
+  if [ -n "$gl_host" ]; then say "Match host \"$gl_host\""; say "  IdentityFile \"$gl_key\""; fi
+  if [ -n "$own" ]; then
+    say "Match host \"$own\""
+    say "  IdentitiesOnly yes"
+    # A shared connection could belong to another account.
+    say "  ControlMaster no"
+    say "  ControlPath none"
+    # Only the ssh of macOS knows this, and others stop at an unknown option, even
+    # for servers that the block does not apply to.
+    if ssh -o UseKeychain=yes -G localhost >/dev/null 2>&1 </dev/null; then say "  UseKeychain yes"; fi
   fi
-  say "Host $own"
-  say "  IdentitiesOnly yes"
-  # A shared connection could belong to another account.
-  say "  ControlMaster no"
-  say "  ControlPath none"
-  # Only the ssh of macOS knows this, and others stop at an unknown option, even
-  # for servers that the block does not apply to.
-  if ssh -o UseKeychain=yes -G localhost >/dev/null 2>&1 </dev/null; then say "  UseKeychain yes"; fi
-  printf 'Host *'
-  for server in $own; do printf ' !%s' "$server"; done
-  printf '\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n'
+  say "Match host \"*${own:+,!${own//,/,!}}\""
+  say "  Include ~/.ssh/config"
+  say "  Include /etc/ssh/ssh_config"
 }
 
+# Writes a profile from the answers in <file>, which may be the installed
+# profile itself: everything else in it is derived again.
 write_profile() { # write_profile <file> <credential URLs of all profiles>
   local answers="$1" tmp key value profile login host cli ssh_command pattern own url
   profile="$(get "$answers" workaccount.profile)"
@@ -907,8 +912,8 @@ scan_folder() { # scan_folder <folder>
       if [ -n "$parsed" ]; then printf '%s\t%s\n' "$parsed" "$number" >> "$WORK/remotes"; fi
     done < <(git -C "$repo" config --local --get-regexp '^remote\..*\.url$' 2>/dev/null || true)
     kind=local
-    email="$(git -C "$repo" config --local user.email 2>/dev/null || true)"
-    if [ -z "$email" ]; then kind=inherited; email="$(git -C "$repo" config user.email 2>/dev/null || true)"; fi
+    email="$(git -C "$repo" config --local user.email 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]' || true)"
+    if [ -z "$email" ]; then kind=inherited; email="$(git -C "$repo" config user.email 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]' || true)"; fi
     name="$(git -C "$repo" config user.name 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]' || true)"
     if [ -n "$name" ] && [ -z "$(valid_email "$email")" ]; then
       printf '%s\t%s\t%s\t%s\n' "$number" "$kind" "$email" "$name" >> "$WORK/identities"
@@ -1113,8 +1118,11 @@ pick_key() { # pick_key <host> <login> <current key> <page to add a key> <always
   # A Host alias in ~/.ssh/config may already name the right key.
   while IFS= read -r alias; do
     if same_login "$(ssh_greeting ssh "$alias" | ssh_account)" "$2"; then
-      file="$(expand_home "$(ssh -G "$alias" 2>/dev/null </dev/null | sed -n 's/^identityfile //p' | sed -n 1p || true)")"
-      if [ -n "$file" ] && [ -z "$(valid_key "$file")" ]; then picked_key="$file"; return; fi
+      while IFS= read -r file; do
+        file="$(expand_home "$file")"
+        if [ -n "$file" ] && [ -z "$(valid_key "$file")" ] &&
+           same_login "$(ssh_greeting "$(ssh_with_key "$file")" "$1" | ssh_account)" "$2"; then picked_key="$file"; return; fi
+      done < <(ssh -G "$alias" 2>/dev/null </dev/null | sed -n 's/^identityfile //p' || true)
     fi
   done < <(awk -F '\t' -v h="$1" '$3 == h && $5 != "-" { print $5 }' "$WORK/remotes" | sort -u)
 
@@ -1145,7 +1153,7 @@ pick_key() { # pick_key <host> <login> <current key> <page to add a key> <always
 # The functions below share the variables declared in configure.
 
 detect() {
-  local answer server hosts host found_github='' found_gitlab='' owner
+  local answer server hosts host left='' owner
   profile="$(profile_name "$folder")"
   : > "$WORK/remotes"; : > "$WORK/identities"; : > "$WORK/repositories"
   if [ -d "$folder" ]; then
@@ -1157,12 +1165,13 @@ detect() {
   fi
 
   hosts="$(cut -f3 "$WORK/remotes" | sort | uniq -c | sort -rn | awk '{ print $2 }')"
+  case " $(printf '%s' "$hosts" | tr '\n' ' ') " in *' github.com '*) pick_github found ;; esac
   for host in $hosts; do
-    if [ "$host" = github.com ]; then found_github=1
-    elif [ -z "$gl_host" ] && is_gitlab "$host"; then gl_host="$host"; found_gitlab=1; fi
+    case "$host" in github.com|*.backlog.com|*.backlog.jp|*.backlogtool.com) continue ;; esac
+    if [ -z "$gl_login" ] && is_gitlab "$host"; then gl_host="$host"; pick_gitlab found
+    else left="$left${left:+, }$host"; fi
   done
-  if [ -n "$found_github" ]; then pick_github found; fi
-  if [ -n "$found_gitlab" ]; then pick_gitlab found; fi
+  if [ -n "$left" ]; then say ""; say "Not set up: $left. Repositories there only get the name and email."; fi
   if [ -z "$gh_login$gl_login" ]; then
     choose answer "Where does this company keep its code?" '' GitHub GitLab "Both"
     if [ "$answer" != 2 ]; then pick_github ''; fi
@@ -1196,9 +1205,7 @@ pick_identity() { # sets name and email
   awk -F '\t' '$2 == "local" { print $3 "\t" $4 }' "$WORK/used" | sort | uniq -c | sort -rn > "$WORK/set"
   top="$(sed -n 1p "$WORK/set")"
   count="$(printf '%s' "$top" | awk '{ print $1 }')"
-  # Half is enough when no repository sets anything else.
-  if [ -n "$top" ] && { [ $((count * 2)) -gt "$total" ] ||
-     { [ $((count * 2)) -eq "$total" ] && [ "$(wc -l < "$WORK/set")" -eq 1 ]; }; }; then
+  if [ -n "$top" ] && [ $((count * 2)) -gt "$total" ]; then
     line="$(printf '%s' "$top" | sed -E 's/^ *[0-9]+ //')"
     email="${line%%$'\t'*}"; name="${line#*$'\t'}"
     return

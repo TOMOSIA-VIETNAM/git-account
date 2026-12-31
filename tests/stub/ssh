@@ -5,7 +5,7 @@ for last; do :; done
 host="${last#*@}"; key=''; config=''
 case "$*" in
   "-G "*) case "$2" in github-*) echo "hostname github.com" ;; gh443) echo "hostname ssh.github.com" ;; *) echo "hostname $2" ;; esac
-    [ -f "$HOME/ssh-default/$2.key" ] && echo "identityfile $(cat "$HOME/ssh-default/$2.key")"
+    [ -f "$HOME/ssh-default/$2.key" ] && sed 's/^/identityfile /' "$HOME/ssh-default/$2.key"
     exit ;;
 esac
 while [ $# -gt 0 ]; do
@@ -16,7 +16,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -z "$key" ] && [ -n "$config" ] && [ "$config" != /dev/null ]; then
-  key="$(awk -v h="$host" '$1 == "Host" { on = 0; for (i = 2; i <= NF; i++) if ($i == h) on = 1 } on && $1 == "IdentityFile" { gsub(/"/, "", $2); print $2; exit }' "$config")"
+  key="$(awk -v h="$host" '$1 == "Match" { gsub(/"/, "", $3); on = index("," $3 ",", "," h ",") } on && $1 == "IdentityFile" { gsub(/"/, "", $2); print $2; exit }' "$config")"
 fi
 account=''
 if [ -n "$key" ]; then [ -f "$key.account" ] && account="$(cat "$key.account")"

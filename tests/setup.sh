@@ -5,7 +5,7 @@ OUT="$(printf '1\n1\nN\nn@x.test\ny\n' | bash dl/git-account.sh add "$HOME/first
 # detection from existing repositories
 new corp/a git@github.com:Corp-Inc/a.git; new corp/b https://github.com/Corp-Inc/b.git; new corp/c github-corp:Corp-Inc/c.git; new corp/oss https://github.com/someone/oss.git
 git -C "$HOME/corp/c" remote set-url origin git@github-corp:Corp-Inc/c.git; new corp/d corp@corp.backlog.com:/P/d.git; new corp/file "$R/src"
-name corp/a "Minh Tang" minh@corp.test; name corp/b "Minh Tang" minh@corp.test; name corp/oss Other other@corp.test
+name corp/a "Minh Tang" minh@corp.test; name corp/b "Minh Tang" minh@corp.test; name corp/c "Minh Tang" minh@corp.test; name corp/oss Other other@corp.test
 OUT="$(printf '1\ny\n' | acc add "$HOME/corp" 2>&1)"; RC=$?; C="$HOME/.git-work-account/profiles/corp"
 t "detected, two answers" '[ $RC = 0 ] && has "Done." && [ "$(git config --file "$C" user.email)" = minh@corp.test ] && [ "$(git config --file "$C" workaccount.githublogin)" = work-user ]'
 t "main org only" '[ "$(git config --file "$C" workaccount.githuborgs)" = Corp-Inc ] && [ "$(git config --file "$C" workaccount.otherremotes)" = corp@corp.backlog.com ]'
