@@ -6,11 +6,11 @@ OUT="$(bash dl/git-account.sh repair 2>&1)"; t "repair none" 'has "Fix: gac add"
 OUT="$(bash < dl/git-account.sh 2>&1)"; t "stdin refused" 'has "must be run from a file"'
 OUT="$(printf '%s\n1\n1\nWork U\nw@corp.test\ne\nacme\n\n\nAcme-Inc\n\ngit@acme.backlog.test:/PRJ/web.git https://git.other.test/a/b\n\n\n~/.ssh/k\ny\n' "$HOME/work" | bash dl/git-account.sh 2>&1)"; RC=$?
 [ -n "$SHOW" ] && echo "$OUT"
-t "install rc" '[ $RC = 0 ]'; t "install ok" 'has "GitHub push over HTTPS: work-user" && has "GitHub push over SSH: work-user" && ! has "[ERROR]"'
+t "install rc" '[ $RC = 0 ]'; t "install ok" 'has "GitHub push over HTTPS: work-user" && has "GitHub push over SSH: work-user" && ! has "✗"'
 t "stored" 'cmp -s dl/git-account.sh "$HOME/.git-work-account/bin/gac"'
 L=-lic; [ "$(uname)/$SHELL" = Linux//bin/bash ] && L=-ic
 OUT="$(STUBS="$PATH" $SHELL $L 'PATH="$STUBS"; gac list; gac; cd ~/work && gh pr list; cd ~ && gh pr list' 2>&1)"
-t "command in new shell" 'has "[acme]" && has "gac update" && has "gh-as:tok-work-user" && has "gh-as:default"'
+t "command in new shell" 'has "acme  ~/work" && has "gac update" && has "gh-as:tok-work-user" && has "gh-as:default"'
 # the account follows the remote outside the folder, on any host
 if git_at_least 36; then
   for u in git@github.com:Acme-Inc/x.git https://github.com/Acme-Inc/x.git git@acme.backlog.test:/PRJ/x.git git@acme.backlog.test:PRJ/x.git https://me@git.other.test/a/x.git ssh://git@github.com:2222/Acme-Inc/x.git ssh://git@acme.backlog.test:2222/PRJ/x.git; do
@@ -23,8 +23,8 @@ OUT="$(STUB_NOLOGIN=1 STUB_SSH=denied acc check 2>&1)"; t "nologin+denied" 'has 
 [ -n "$SHOW" ] && echo "$OUT"
 for m in other:"uses someone, not work-user" host:"type yes" net:"check your network"; do OUT="$(STUB_SSH=${m%%:*} acc check 2>&1)"; t "ssh $m" 'has "${m#*:}"'; done
 git config --global user.email late@x; git config --global --unset-all user.email; printf '[user]\n\tname=Me\n\temail=late@x\n[credential "https://github.com"]\n\thelper=\n\thelper=!echo password=bad\n' >> "$HOME/.gitconfig"
-OUT="$(acc check 2>&1)"; t "late change found" 'has "[ERROR]" && has "Fix: gac repair"'
-OUT="$(acc repair 2>&1; acc check 2>&1)"; t "repair fixes" '! has "[ERROR]" && has "Commit: Work U"'
+OUT="$(acc check 2>&1)"; t "late change found" 'has "✗" && has "Fix: gac repair"'
+OUT="$(acc repair 2>&1; acc check 2>&1)"; t "repair fixes" '! has "✗" && has "Commit: Work U"'
 [ "$(git config --global --get-regexp '^includeif' | wc -l)" -gt 0 ]; N1=$(git config --global --get-regexp '^includeif' | wc -l); acc repair >/dev/null 2>&1; N2=$(git config --global --get-regexp '^includeif' | wc -l); OUT="$N1 $N2"; t "no dup includes" '[ $N1 = $N2 ]'
 # gh appends its own helper after the rules; the wrapper puts the rules last again
 printf '#!/bin/sh\n[ "$1 $2" = "auth setup-git" ] && { git config --global --add credential.https://github.com.helper ""; git config --global --add credential.https://github.com.helper "!echo password=personal"; exit; }\nexec "%s/stub/gh" "$@"\n' "$HERE" > "$R/gh"; chmod +x "$R/gh"
@@ -49,22 +49,22 @@ esac
 t "one shell line" '[ $(cat ~/.zshenv ~/.bash_profile ~/.bashrc ~/.profile 2>/dev/null | grep -ac git-work-account/shell.sh) = 1 ]'
 # update
 
-sed 's/^VERSION=2$/VERSION=3/; s/Work never//; s/^gac() {.*/gac() { MARKER=1 bash "$HOME\/.git-work-account\/bin\/gac" "$@"; }/' "$S" > dl/v2.sh
+V="$(sed -n 's/^VERSION=//p' "$S")"; N=$((V + 1)); sed "s/^VERSION=.*/VERSION=$N/" "$S" | sed 's/Work never//; s/^gac() {.*/gac() { MARKER=1 bash "$HOME\/.git-work-account\/bin\/gac" "$@"; }/' > dl/v2.sh
 git init -q src; mkdir src/tools; cp "$S" src/git-account.sh; cp dl/v2.sh src/tools/s.sh; (cd src; git add .; git -c user.name=a -c user.email=a@a.a commit -qm x)
 cp "$HOME/.git-work-account/profiles/acme" before
-OUT="$(acc update "$R/src" 2>&1)"; t "same version" 'has "up to date (version 2)"'
+OUT="$(acc update "$R/src" 2>&1)"; t "same version" 'has "up to date (version $V)"'
 OUT="$(acc update "file://$R/none" 2>&1)"; t "bad url" 'has "git ls-remote"'
 OUT="$(acc update "$R/src#nope" 2>&1)"; t "bad path" 'has "has no file nope"'
 (cd src; cp ../dl/v2.sh git-account.sh; echo 'if then' >> git-account.sh; git -c user.name=a -c user.email=a@a.a commit -qam bad)
 OUT="$(acc update 2>&1)"; t "broken refused, old kept" 'has "not a valid gac script" && cmp -s "$S" "$HOME/.git-work-account/bin/gac"'
 (cd src; cp ../dl/v2.sh git-account.sh; git -c user.name=a -c user.email=a@a.a commit -qam v2)
 sed -i.bak '/sshcommand/Id' "$HOME/.git-work-account/profiles/acme"; rm "$HOME/.git-work-account/profiles/"*.bak; echo old > "$HOME/.git-work-account/shell.sh"
-OUT="$(acc update 2>&1)"; t "update from saved source" 'has "version 2 -> 3" && grep -q MARKER "$HOME/.git-work-account/shell.sh" && cmp -s before "$HOME/.git-work-account/profiles/acme"'
+OUT="$(acc update 2>&1)"; t "update from saved source" 'has "version $V -> $N" && grep -q MARKER "$HOME/.git-work-account/shell.sh" && cmp -s before "$HOME/.git-work-account/profiles/acme"'
 [ -n "$SHOW" ] && echo "$OUT"
-OUT="$(acc check 2>&1)"; t "ok after update" '! has "[ERROR]"'
+OUT="$(acc check 2>&1)"; t "ok after update" '! has "✗"'
 OUT="$(acc update "$S" 2>&1)"; t "downgrade refused" 'has "older than the installed"'
 OUT="$(bash "$S" 2>&1 </dev/null)"; t "old file refused" 'has "newer than this file"'
-OUT="$(acc update "$R/src#tools/s.sh" 2>&1)"; t "path form" 'has "up to date (version 3)"'
+OUT="$(acc update "$R/src#tools/s.sh" 2>&1)"; t "path form" 'has "up to date (version $N)"'
 # nested gitlab profile via installed command
 OUT="$(printf '2\ngit.corp.test\nlpu\nタン\nlp@corp.test\ne\nlp\n\n\n\n\nlp\n\n\n\n\ny\n' | acc add "$HOME/work/a/b" 2>&1)"; t "nested add, not logged in" 'has "You can do it later" && has "Fix: gac login lp"'
 fill(){ printf 'protocol=https\nhost=%s\n\n' "$1" | GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$R/askpass" git credential fill 2>&1; }
@@ -94,8 +94,8 @@ OUT="$(printf '3\ntwo-gh\ngit.two.test\ntwo-gl\nT\nt@two.test\ne\n\n\n\nTwo-Org\
 t "both providers without gh" 'has "gh is not installed" && ! has "Broken pipe" && [ "$(git config --file "$HOME/.git-work-account/profiles/two" credential.https://github.com.username)" = two-gh ] && ! git config --file "$HOME/.git-work-account/profiles/two" credential.https://github.com.helper'
 OUT="$(printf '1\n1\nT\nt@two.test\ne\n\n\n\nTwo-Org\n\n\n\n\n\ny\n' | acc add "$HOME/three" 2>&1)"; t "org of another profile refused" 'has "already belongs to profile two"'
 OUT="$(acc bogus 2>&1)"; t "bogus" 'has "gac help"'
-OUT="$(acc --list 2>&1)"; t "old flags" 'has "[lp]"'
-OUT="$(acc remove lp 2>&1; acc list)"; t "remove one" '! has "[lp]" && has "[acme]"'
+OUT="$(acc --list 2>&1)"; t "old flags" 'has "lp  ~/work/a/b"'
+OUT="$(acc remove lp 2>&1; acc list)"; t "remove one" '! has "lp  ~/" && has "acme  ~/work"'
 OUT="$(acc remove --all 2>&1)"; t "remove all" 'has "Removed everything" && [ ! -e "$HOME/.git-work-account" ] && ! git config --global --get-regexp "^includeif"'
 t "rc clean" '! cat ~/.zshenv ~/.bash_profile ~/.bashrc ~/.profile 2>/dev/null | grep -aq git-work-account'
 finish

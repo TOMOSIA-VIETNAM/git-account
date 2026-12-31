@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # Raise this number with every release; `gac update` refuses to go back.
-VERSION=2
+VERSION=3
 # Where `gac update` gets new versions: a Git URL, optionally followed by
 # #path/in/repository, or a file path. Users can override it once with
 # `gac update <source>`.
@@ -25,14 +25,21 @@ PROFILES_REF='~/.git-work-account/profiles'
 TEMPLATE_REF='~/.git-work-account/template'
 MARK='# git-work-account'
 
+# Colours only for a terminal; https://no-color.org turns them off.
+BOLD='' DIM='' RED='' GREEN='' YELLOW='' CYAN='' RESET=''
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  BOLD=$'\033[1m' DIM=$'\033[2m' RED=$'\033[31m' GREEN=$'\033[32m' YELLOW=$'\033[33m' CYAN=$'\033[36m' RESET=$'\033[0m'
+fi
+
 say()  { printf '%s\n' "$*"; }
-ok()   { printf '  [OK]    %s\n' "$*"; }
-warn() { printf '  [WARN]  %s\n' "$*"; }
-bad()  { printf '  [ERROR] %s\n' "$*"; }
-fix()  { printf '          Fix: %s\n' "$*"; }
+ok()   { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$*"; }
+warn() { printf '  %s!%s %s\n' "$YELLOW" "$RESET" "$*"; }
+bad()  { printf '  %s✗ %s%s\n' "$RED" "$*" "$RESET"; }
+fix()  { printf '    Fix: %s%s%s\n' "$CYAN" "$*" "$RESET"; }
+title() { printf '%s%s%s  %s%s%s\n' "$BOLD" "$1" "$RESET" "$DIM" "$2" "$RESET"; } # title <profile> <folder>
 die()  { # die <message> [how to fix]
-  printf 'Error: %s\n' "$1" >&2
-  if [ -n "${2:-}" ]; then printf 'Fix: %s\n' "$2" >&2; fi
+  printf '%sError: %s%s\n' "$RED" "$1" "$RESET" >&2
+  if [ -n "${2:-}" ]; then printf 'Fix: %s%s%s\n' "$CYAN" "$2" "$RESET" >&2; fi
   exit 1
 }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; } # for commands shown to the user
@@ -89,7 +96,7 @@ choose() { # choose <variable> <title> <default number or ''> <option...>; sets 
   local choose_name="$1" choose_title="$2" choose_default="$3" choose_input choose_i=0 choose_option
   shift 3
   say ""
-  say "$choose_title"
+  say "$BOLD$choose_title$RESET"
   for choose_option in "$@"; do choose_i=$((choose_i + 1)); say "  $choose_i) $choose_option"; done
   while :; do
     ask choose_input "Choose" "$choose_default"
@@ -475,32 +482,22 @@ check_ssh() { # check_ssh <label> <repo> <host> <login> <key> <page to add a key
   esac
 }
 
-check_profile() { # check_profile <file>
-  local file="$1" profile folder email want got tmp repo login host cli token key failed=0
-  profile="${file##*/}"
-  folder="$(get "$file" workaccount.folder)"; email="$(get "$file" user.email)"
-  key="$(get "$file" workaccount.sshkey)"
+# The parts of a check. Each one runs in the background and returns 1 on errors.
+check_commit() { # check_commit <file> <repo>
+  local want got
   # Formatted by Git, which trims characters such as a final dot from names.
-  want="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL git -c user.name="$(get "$file" user.name)" \
-    -c user.email="$email" var GIT_AUTHOR_IDENT | sed 's/>.*/>/')"
-  say "[$profile] $(tilde "$folder")"
-  if [ ! -d "$folder" ]; then
-    bad "The folder no longer exists."
-    fix "$CMD edit $profile   (or: $CMD remove $profile)"
-    return 1
-  fi
+  want="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL git -c user.name="$(get "$1" user.name)" \
+    -c user.email="$(get "$1" user.email)" var GIT_AUTHOR_IDENT | sed 's/>.*/>/')"
+  got="$(git -C "$2" var GIT_AUTHOR_IDENT 2>/dev/null | sed 's/>.*/>/')" || true
+  if [ "$got" = "$want" ]; then ok "Commit: $got"; return; fi
+  bad "Commits are made as '$got', expected '$want'."
+  if [ -n "${GIT_AUTHOR_NAME:-}${GIT_AUTHOR_EMAIL:-}" ]; then fix "unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL"
+  else fix "$CMD repair"; fi
+  return 1
+}
 
-  tmp="$(mktemp -d "$folder/.git-work-account-check.XXXXXX")" || return 1
-  git init -q "$tmp" 2>/dev/null
-  got="$(git -C "$tmp" var GIT_AUTHOR_IDENT 2>/dev/null | sed 's/>.*/>/')" || true
-  if [ "$got" = "$want" ]; then ok "Commit: $got"
-  else
-    bad "Commits are made as '$got', expected '$want'."
-    if [ -n "${GIT_AUTHOR_NAME:-}${GIT_AUTHOR_EMAIL:-}" ]; then fix "unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL"
-    else fix "$CMD repair"; fi
-    failed=1
-  fi
-
+check_github() { # check_github <file> <repo>
+  local file="$1" tmp="$2" profile="${1##*/}" login cli token got failed=0
   login="$(get "$file" workaccount.githublogin)"
   if [ -n "$login" ]; then
     cli="$(get "$file" workaccount.gh)"
@@ -526,9 +523,20 @@ check_profile() { # check_profile <file>
       fi
       check_https GitHub "$tmp" github "$profile" github.com "$login" || failed=1
     fi
-    check_ssh GitHub "$tmp" github.com "$login" "$key" https://github.com/settings/ssh/new "$profile" || failed=1
   fi
 
+  return "$failed"
+}
+
+check_github_ssh() { # check_github_ssh <file> <repo>
+  local login
+  login="$(get "$1" workaccount.githublogin)"
+  if [ -z "$login" ]; then return; fi
+  check_ssh GitHub "$2" github.com "$login" "$(get "$1" workaccount.sshkey)" https://github.com/settings/ssh/new "${1##*/}"
+}
+
+check_gitlab() { # check_gitlab <file> <repo>
+  local file="$1" tmp="$2" profile="${1##*/}" login host cli got failed=0
   login="$(get "$file" workaccount.gitlablogin)"
   if [ -n "$login" ]; then
     host="$(get "$file" workaccount.gitlabhost)"
@@ -548,35 +556,93 @@ check_profile() { # check_profile <file>
         failed=1
       fi
     fi
-    check_ssh GitLab "$tmp" "$host" "$login" "$(gitlab_key "$key" "$(get "$file" workaccount.gitlabsshkey)")" "https://$host/-/user_settings/ssh_keys" "$profile" || failed=1
   fi
-  rm -rf "${tmp:?}"
+  return "$failed"
+}
 
+check_gitlab_ssh() { # check_gitlab_ssh <file> <repo>
+  local login host
+  login="$(get "$1" workaccount.gitlablogin)"; host="$(get "$1" workaccount.gitlabhost)"
+  if [ -z "$login" ]; then return; fi
+  check_ssh GitLab "$2" "$host" "$login" "$(gitlab_key "$(get "$1" workaccount.sshkey)" "$(get "$1" workaccount.gitlabsshkey)")" \
+    "https://$host/-/user_settings/ssh_keys" "${1##*/}"
+}
+
+# Lists the repositories that set an email of their own.
+check_repositories() { # check_repositories <file>
+  local profile="${1##*/}" folder email repo got path width=0 i count paths=() emails=()
+  folder="$(get "$1" workaccount.folder)"; email="$(get "$1" user.email)"
   while IFS= read -r repo; do
     repo="${repo%/.git}"
     # Repositories of another profile are checked with that profile.
     [ "$(git -C "$repo" config workaccount.profile 2>/dev/null || true)" = "$profile" ] || continue
     got="$(git -C "$repo" config user.email || true)"
-    if [ "$got" != "$email" ]; then
-      warn "$(tilde "$repo") commits as $(printf '%s' "$got" | LC_ALL=C tr -d '[:cntrl:]'), its own setting. Fine if intended."
-      fix "git -C $(quote "$repo") config --local user.name $(quote "$(get "$file" user.name)") && git -C $(quote "$repo") config --local user.email $(quote "$email")"
+    if [ "$got" = "$email" ]; then continue; fi
+    path="${repo#"$folder"/}"; if [ "$repo" = "$folder" ]; then path="$(tilde "$repo")"; fi
+    path="$(printf '%s' "$path" | LC_ALL=C tr -d '[:cntrl:]')"
+    paths+=("$path"); emails+=("$(printf '%s' "$got" | LC_ALL=C tr -d '[:cntrl:]')")
+    if [ "${#path}" -gt "$width" ]; then width="${#path}"; fi
+  done < <(find "$folder" -maxdepth 4 \( -name node_modules -o -name '.git-work-account-check.*' \) -prune -o -name .git -prune -print 2>/dev/null | sort)
+  count="${#paths[@]}"
+  if [ "$count" = 0 ]; then return; fi
+  if [ "$count" = 1 ]; then warn "1 repository uses its own email. Fine if intended:"
+  else warn "$count repositories use their own email. Fine if intended:"; fi
+  for ((i = 0; i < count; i++)); do printf '      %-*s  %s\n' "$width" "${paths[i]}" "${emails[i]}"; done
+  say "    To use the profile's email instead, run this inside the repository:"
+  say "      ${CYAN}git config --unset user.name; git config --unset user.email$RESET"
+}
+
+# Servers take most of the time, so everything runs at once and is printed in order.
+check_files() { # check_files <file...>
+  local file folder out part tmp failed=0 first=1
+  if [ -t 1 ]; then printf '%sChecking...%s' "$DIM" "$RESET"; fi
+  for file in "$@"; do
+    out="$WORK/check/${file##*/}"; folder="$(get "$file" workaccount.folder)"
+    rm -rf "${out:?}"; mkdir -p "$out"
+    [ -d "$folder" ] || continue
+    # The rules depend on the folder, so they are tried in a repository inside it.
+    tmp="$(mktemp -d "$folder/.git-work-account-check.XXXXXX")" || die "cannot write to $(tilde "$folder")."
+    CHECK_REPOS+=("$tmp")
+    git init -q "$tmp" 2>/dev/null
+    for part in commit github github_ssh gitlab gitlab_ssh; do
+      { "check_$part" "$file" "$tmp" > "$out/$part" 2>&1 || : > "$out/failed"; } &
+    done
+    { check_repositories "$file" > "$out/repositories" 2>&1 || : > "$out/failed"; } &
+  done
+  wait
+  remove_check_repos
+  if [ -t 1 ]; then printf '\r\033[K'; fi
+  for file in "$@"; do
+    out="$WORK/check/${file##*/}"; folder="$(get "$file" workaccount.folder)"
+    if [ -n "$first" ]; then first=''; else say ""; fi
+    title "${file##*/}" "$(tilde "$folder")"
+    if [ ! -f "$out/commit" ]; then
+      bad "The folder no longer exists."
+      fix "$CMD edit ${file##*/}   (or: $CMD remove ${file##*/})"
+      failed=1; continue
     fi
-  done < <(find "$folder" -maxdepth 4 -name node_modules -prune -o -name .git -prune -print 2>/dev/null)
+    for part in commit github github_ssh gitlab gitlab_ssh repositories; do cat "$out/$part"; done
+    if [ -f "$out/failed" ]; then failed=1; fi
+  done
   return "$failed"
+}
+CHECK_REPOS=()
+remove_check_repos() {
+  local repo
+  for repo in ${CHECK_REPOS[@]+"${CHECK_REPOS[@]}"}; do rm -rf "${repo:?}"; done
+  CHECK_REPOS=()
 }
 
 check() { # check [profile]
-  local file failed=0
+  local file files=()
   [ -n "$(profile_files)" ] || die "there are no profiles yet." "$CMD add"
   if [ -n "${1:-}" ]; then
     [ -f "$PROFILES/$1" ] || die "there is no profile '$1'." "list the profiles with: $CMD list"
-    check_profile "$PROFILES/$1" || failed=1
-    return "$failed"
+    files=("$PROFILES/$1")
+  else
+    while IFS= read -r file; do files+=("$file"); done < <(profile_files)
   fi
-  while IFS= read -r file; do
-    check_profile "$file" || failed=1
-  done < <(profile_files)
-  return "$failed"
+  check_files "${files[@]}"
 }
 
 # --- Installation -----------------------------------------------------------
@@ -1347,7 +1413,7 @@ configure() { # configure <add|edit> <folder or profile>
     return 1
   fi
   say ""
-  say "Done. Open a new terminal to start using it."
+  say "${GREEN}Done.$RESET Open a new terminal to start using it."
 }
 
 save() {
@@ -1449,7 +1515,7 @@ list() {
   local file
   [ -n "$(profile_files)" ] || { say "There are no profiles yet."; return; }
   while IFS= read -r file; do
-    say "[${file##*/}] $(get "$file" workaccount.folder)"
+    title "${file##*/}" "$(tilde "$(get "$file" workaccount.folder)")"
     say "  Commit: $(get "$file" user.name) <$(get "$file" user.email)>"
     if [ -n "$(get "$file" workaccount.githublogin)" ]; then say "  GitHub: $(get "$file" workaccount.githublogin)"; fi
     if [ -n "$(get "$file" workaccount.gitlablogin)" ]; then say "  GitLab: $(get "$file" workaccount.gitlablogin) @ $(get "$file" workaccount.gitlabhost)"; fi
@@ -1505,7 +1571,7 @@ main() {
   # On macOS, git is a launcher that looks up the real one on every call.
   PATH="$(git --exec-path):$PATH"
   WORK="$(mktemp -d)"
-  trap 'rm -rf "${WORK:?}"' EXIT
+  trap 'remove_check_repos; rm -rf "${WORK:?}"' EXIT
   if [ -z "$command" ]; then
     # The downloaded file starts the setup; the installed command explains itself.
     if [ "$0" -ef "$SELF" ]; then command=help; else command=add; fi

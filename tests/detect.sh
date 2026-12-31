@@ -8,6 +8,14 @@ echo "$K" > "$HOME/.ssh/new-key"; echo "$K" > "$HOME/.ssh/personal-key"; echo wo
 # one unrelated repository must not decide for the company
 for i in 1 2 3 4 5 6; do new six/$i git@github.com:Six/$i.git; done; new six/oss git@github.com:someone/oss.git; name six/oss P personal@home.test
 OUT="$(printf '1\n1\ny\n' | acc add "$HOME/six" 2>&1)"; t "identity of an unrelated repository" 'has "Commit : Me <me@home.test>" && has "Me <me@home.test>   (the default on this machine)"'
+name six/2 P personal@home.test; mkdir -p "$HOME/six/sub"; new six/sub/deep git@github.com:Six/deep.git; name six/sub/deep Q q@home.test
+OUT="$(acc check six 2>&1)"; t "own emails in one table" 'has "! 3 repositories use their own email" && has "      oss       personal@home.test" && has "      sub/deep  q@home.test" && [ "$(echo "$OUT" | grep -c "git config --unset")" = 1 ]'
+(cd "$HOME/six/sub/deep"; git config --unset user.name; git config --unset user.email); OUT="$(git -C "$HOME/six/sub/deep" var GIT_AUTHOR_IDENT; acc check six 2>&1)"; t "the suggested command works" 'has "Me <me@home.test>" && has "! 2 repositories" && ! has sub/deep'
+rm -rf "$HOME/six/sub"; git -C "$HOME/six/2" config --remove-section user
+OUT="$(ls -A "$HOME/six"; NO_COLOR='' acc check six)"; t "plain text when piped, nothing left behind" '! has "$(printf "\\033")" && ! has Checking && ! has .git-work-account-check'
+in_terminal(){ if [ "$(uname)" = Darwin ]; then script -q /dev/null "$@" </dev/null; else script -qec "$*" /dev/null </dev/null; fi; }
+OUT="$(TERM=xterm NO_COLOR='' in_terminal bash "$HOME/.git-work-account/bin/gac" check six)"; t "colours in a terminal" 'has "$(printf "\\033[32m✓")" && has Checking'
+OUT="$(TERM=xterm NO_COLOR=1 in_terminal bash "$HOME/.git-work-account/bin/gac" check six)"; t "NO_COLOR" 'has "✓ Commit" && ! has "$(printf "\\033[32m")"'
 name six/1 P personal@home.test; acc remove six >/dev/null
 OUT="$(printf '1\n3\nS\ns@six.test\ny\n' | acc add "$HOME/six" 2>&1)"; t "mixed identities are shown" 'has "1) P <personal@home.test>   (set in 1 of 6 repositories)" && has "2) Me <me@home.test>   (the default on this machine)" && has "Commit : S <s@six.test>"'
 # most repositories agree: nothing to ask
