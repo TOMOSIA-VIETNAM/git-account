@@ -43,6 +43,12 @@ install_hint() { # install_hint <tool> <web page>
 # Never "| grep -q" in this script: it exits on the first match, which can break
 # the pipe for the writer, and pipefail then reports a match as a failure.
 
+# Text is handled as bytes: names in old encodings would stop these tools.
+sed()  { LC_ALL=C command sed "$@"; }
+sort() { LC_ALL=C command sort "$@"; }
+uniq() { LC_ALL=C command uniq "$@"; }
+awk()  { LC_ALL=C command awk "$@"; }
+
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 same_login() { [ "$(lower "$1")" = "$(lower "$2")" ]; }
 get() { git config --file "$1" "$2" 2>/dev/null || true; } # get <file> <key>
@@ -158,6 +164,8 @@ valid_key() {
   esac
 }
 
+valid_gitlab_key() { if [ "$1" != default ]; then valid_key "$1"; fi; }
+
 git_at_least() { # git_at_least <major> <minor>
   local v major minor
   v="$(git version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"
@@ -251,7 +259,7 @@ rebuild_includes() {
 }
 
 write_files() {
-  mkdir -p "$PROFILES" "$DIR/bin" "$DIR/glab" "$DIR/template/hooks"
+  mkdir -p "$PROFILES" "$DIR/bin" "$DIR/glab" "$DIR/ssh" "$DIR/template/hooks"
   chmod 700 "$DIR" "$DIR/glab"
 
   cat > "$DIR/bin/current-profile" <<'EOF'
@@ -294,7 +302,7 @@ gh() {
   if [ -z "$profile" ]; then command gh "$@"; return; fi
   login="$(git config --file "$profile" workaccount.githublogin)"
   if [ -z "$login" ]; then
-    echo "gh: profile ${profile##*/} has no GitHub account. Add one with: gac add" >&2
+    echo "gh: profile ${profile##*/} has no GitHub account. Add one with: gac edit ${profile##*/}" >&2
     return 1
   fi
   token="$(command gh auth token -h github.com -u "$login")" || {
@@ -313,7 +321,7 @@ glab() {
     return
   fi
   if [ -z "$(git config --file "$profile" workaccount.gitlablogin)" ]; then
-    echo "glab: profile ${profile##*/} has no GitLab account. Add one with: gac add" >&2
+    echo "glab: profile ${profile##*/} has no GitLab account. Add one with: gac edit ${profile##*/}" >&2
     return 1
   fi
   # The system keyring holds one token per host for all profiles, so newer
@@ -353,7 +361,7 @@ case "$1" in
     answer="$(env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN \
       GLAB_CONFIG_DIR="$HOME/.git-work-account/glab/$2" \
       "$(git config --file "$conf" workaccount.glab)" auth git-credential get)" ;;
-  *) refuse "profile $2 has no account for this server. Add one with: gac add" ;;
+  *) refuse "profile $2 has no account for this server. Add one with: gac edit $2" ;;
 esac
 case "$answer" in
   *password=?*) printf '%s\n' "$answer" ;;
@@ -404,8 +412,7 @@ gitlab_login_of() { # gitlab_login_of <glab> <config directory> <host>
     grep -oE '"username": ?"[^"]*"' | sed -nE '1s/.*"([^"]*)"$/\1/p' || true
 }
 
-ssh_with_key() { # ssh_with_key <key>
-  # ~/.ssh/config is not read, since the keys it names would be tried as well.
+ssh_with_key() { # ssh_with_key <key>; for trying a key without any configuration
   # Unlike -i, IdentityFile does not fall back to the default keys when the file
   # is missing. A shared connection could belong to another account, hence no
   # multiplexing. UseKeychain exists on macOS only.
@@ -452,7 +459,7 @@ check_ssh() { # check_ssh <label> <repo> <host> <login> <key> <page to add a key
   case "$output" in
     *'Host key verification failed'*)
       warn "$1 SSH: this machine has not connected to ${3%%:*} yet."
-      fix "ssh -T git@${3%%:*}   (type yes)" ;;
+      fix "ssh -T git@${3%%:*}   (type yes), then: $CMD login $7" ;;
     *'Permission denied'*)
       if [ -n "$5" ]; then
         warn "$1 SSH: the server did not accept the key."
@@ -541,7 +548,7 @@ check_profile() { # check_profile <file>
         failed=1
       fi
     fi
-    check_ssh GitLab "$tmp" "$host" "$login" "$key" "https://$host/-/user_settings/ssh_keys" "$profile" || failed=1
+    check_ssh GitLab "$tmp" "$host" "$login" "$(gitlab_key "$key" "$(get "$file" workaccount.gitlabsshkey)")" "https://$host/-/user_settings/ssh_keys" "$profile" || failed=1
   fi
   rm -rf "${tmp:?}"
 
@@ -668,11 +675,50 @@ credential_urls() { # credential_urls <file>
 
 # Writes a profile from the answers in <file>, which may be the installed
 # profile itself: everything else in it is derived again.
+# Prints the key for GitLab: its own, or the one of the profile. "default" means
+# that GitLab works without a key of its own.
+gitlab_key() { # gitlab_key <key> <GitLab key>
+  case "$2" in default) ;; '') printf '%s' "$1" ;; *) printf '%s' "$2" ;; esac
+}
+
+# Writes the SSH settings of a profile that has keys. ~/.ssh/config is not read
+# for the profile's own servers, since the keys it names would be tried as well;
+# it still applies to every other server and to Host aliases.
+write_ssh_config() { # write_ssh_config <profile file> <output>
+  local key gl_key gl_host='' hosts='' own='' server
+  key="$(get "$1" workaccount.sshkey)"
+  if [ -n "$(get "$1" workaccount.gitlablogin)" ]; then
+    gl_host="$(get "$1" workaccount.gitlabhost)"; gl_host="${gl_host%%:*}"
+    gl_key="$(gitlab_key "$key" "$(get "$1" workaccount.gitlabsshkey)")"
+  fi
+  if [ -n "$key" ]; then
+    if [ -n "$(get "$1" workaccount.githublogin)" ]; then hosts='github.com ssh.github.com'; fi
+    for server in $(get "$1" workaccount.otherremotes); do
+      case "$server" in https://*) ;; *) hosts="$hosts ${server##*@}" ;; esac
+    done
+    if [ -n "$hosts" ]; then own="$hosts"; say "Host $hosts"; say "  IdentityFile \"$key\""; fi
+  fi
+  if [ -n "$gl_host" ] && [ -n "$gl_key" ]; then
+    own="$own $gl_host"; say "Host $gl_host"; say "  IdentityFile \"$gl_key\""
+  fi
+  say "Host $own"
+  say "  IdentitiesOnly yes"
+  # A shared connection could belong to another account.
+  say "  ControlMaster no"
+  say "  ControlPath none"
+  # Only the ssh of macOS knows this, and others stop at an unknown option, even
+  # for servers that the block does not apply to.
+  if ssh -o UseKeychain=yes -G localhost >/dev/null 2>&1 </dev/null; then say "  UseKeychain yes"; fi
+  printf 'Host *'
+  for server in $own; do printf ' !%s' "$server"; done
+  printf '\n  Include ~/.ssh/config\n  Include /etc/ssh/ssh_config\n'
+}
+
 write_profile() { # write_profile <file> <credential URLs of all profiles>
   local answers="$1" tmp key value profile login host cli ssh_command pattern own url
   profile="$(get "$answers" workaccount.profile)"
   tmp="$(mktemp "$DIR/new-profile.XXXXXX")"
-  for key in user.name user.email workaccount.profile workaccount.folder workaccount.sshkey workaccount.otherremotes \
+  for key in user.name user.email workaccount.profile workaccount.folder workaccount.sshkey workaccount.gitlabsshkey workaccount.otherremotes \
     workaccount.githublogin workaccount.githuborgs \
     workaccount.gitlablogin workaccount.gitlabhost workaccount.gitlabgroups; do
     value="$(get "$answers" "$key")"
@@ -704,10 +750,12 @@ write_profile() { # write_profile <file> <credential URLs of all profiles>
     if [ -n "$pattern" ]; then git config --file "$tmp" --add workaccount.remote "$pattern"; fi
   done < <(profile_patterns "$answers")
   # Always set, so that the key of another profile can never apply here.
-  key="$(get "$answers" workaccount.sshkey)"
-  if [ -n "$key" ]; then
-    ssh_command="$(ssh_with_key "$key")"
+  if [ -n "$(get "$answers" workaccount.sshkey)" ] ||
+     [ -n "$(gitlab_key '' "$(get "$answers" workaccount.gitlabsshkey)")" ]; then
+    write_ssh_config "$answers" > "$DIR/ssh/$profile"
+    ssh_command="ssh -F \"\$HOME/.git-work-account/ssh/$profile\""
   else
+    rm -f "${DIR:?}/ssh/${profile:?}"
     ssh_command="$(default_ssh)"
   fi
   git config --file "$tmp" core.sshCommand "$ssh_command"
@@ -716,9 +764,13 @@ write_profile() { # write_profile <file> <credential URLs of all profiles>
 }
 
 # Each profile refuses the hosts of the others, so all are written together.
+all_credential_urls() {
+  local file
+  while IFS= read -r file; do credential_urls "$file"; done < <(profile_files) | sort -u
+}
 write_all_profiles() {
   local file urls
-  urls="$(while IFS= read -r file; do credential_urls "$file"; done < <(profile_files) | sort -u)"
+  urls="$(all_credential_urls)"
   while IFS= read -r file; do write_profile "$file" "$urls"; done < <(profile_files)
 }
 
@@ -811,10 +863,10 @@ update() { # update [source]
 
 # --- Detection ---------------------------------------------------------------
 
-# Splits a remote URL into "<ssh|https> <user@host> <host> <org>"; prints nothing
-# for local paths and for anything unusual.
+# Splits a remote URL into "<ssh|https> <user@host> <host> <org> <alias>"; prints
+# nothing for local paths and for anything unusual.
 parse_url() { # parse_url <url>
-  local kind=ssh rest server host path re='^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?$'
+  local kind=ssh rest server host path alias=- re='^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?$'
   case "$1" in
     https://*) kind=https; rest="${1#https://}"; server="${rest%%/*}"; path="${rest#*/}" ;;
     ssh://*)   rest="${1#ssh://}"; server="${rest%%/*}"; server="${server%:*}"; path="${rest#*/}" ;;
@@ -827,16 +879,18 @@ parse_url() { # parse_url <url>
   [[ "$host" =~ $re ]] || return 0
   # A name without a dot is an alias from ~/.ssh/config.
   if [ "$kind" = ssh ]; then
-    case "$host" in *.*) ;; *) host="$(ssh -G "$host" 2>/dev/null </dev/null | sed -n 's/^hostname //p' | sed -n 1p || true)" ;; esac
+    case "$host" in *.*) ;; *) alias="$host"; host="$(ssh -G "$host" 2>/dev/null </dev/null | sed -n 's/^hostname //p' | sed -n 1p || true)" ;; esac
   fi
+  # The servers to use where port 22 is blocked.
+  case "$host" in ssh.github.com) host=github.com ;; altssh.gitlab.com) host=gitlab.com ;; esac
   [[ "$host" =~ $re && "${path%%/*}" =~ ^[A-Za-z0-9._-]+$ && "${server%%@*}" =~ ^[A-Za-z0-9._:-]+$ ]] || return 0
-  printf '%s\t%s\t%s\t%s\n' "$kind" "${server%%@*}@$host" "$host" "${path%%/*}"
+  printf '%s\t%s\t%s\t%s\t%s' "$kind" "${server%%@*}@$host" "$host" "${path%%/*}" "$alias"
 }
 
-# Reads the repositories of a folder into $WORK/remotes and $WORK/identities,
-# leaving out those that belong to a profile further down.
+# Reads the repositories of a folder into $WORK/remotes (as parse_url, plus the
+# number of the repository) and $WORK/identities, leaving out those that belong to a profile further down.
 scan_folder() { # scan_folder <folder>
-  local folder="$1" repo file inner skip url name email
+  local folder="$1" repo file inner skip url name email parsed kind number=0
   : > "$WORK/remotes"; : > "$WORK/identities"; : > "$WORK/repositories"
   while IFS= read -r repo; do
     repo="${repo%/.git}"
@@ -846,13 +900,19 @@ scan_folder() { # scan_folder <folder>
       case "$inner/" in "$folder/"?*) case "$repo/" in "$inner/"*) skip=1 ;; esac ;; esac
     done < <(profile_files)
     if [ -n "$skip" ]; then continue; fi
+    number=$((number + 1))
     say "$repo" >> "$WORK/repositories"
     while IFS= read -r url; do
-      parse_url "${url#* }" >> "$WORK/remotes"
+      parsed="$(parse_url "${url#* }")"
+      if [ -n "$parsed" ]; then printf '%s\t%s\n' "$parsed" "$number" >> "$WORK/remotes"; fi
     done < <(git -C "$repo" config --local --get-regexp '^remote\..*\.url$' 2>/dev/null || true)
-    name="$(git -C "$repo" config --local user.name 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]' || true)"
-    email="$(git -C "$repo" config --local user.email 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]' || true)"
-    if [ -n "$name" ] && [ -z "$(valid_email "$email")" ]; then printf '%s\t%s\n' "$email" "$name" >> "$WORK/identities"; fi
+    kind=local
+    email="$(git -C "$repo" config --local user.email 2>/dev/null || true)"
+    if [ -z "$email" ]; then kind=inherited; email="$(git -C "$repo" config user.email 2>/dev/null || true)"; fi
+    name="$(git -C "$repo" config user.name 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]' || true)"
+    if [ -n "$name" ] && [ -z "$(valid_email "$email")" ]; then
+      printf '%s\t%s\t%s\t%s\n' "$number" "$kind" "$email" "$name" >> "$WORK/identities"
+    fi
   done < <(find "$folder" -maxdepth 5 -name node_modules -prune -o -name .git -prune -print 2>/dev/null)
 }
 
@@ -879,11 +939,16 @@ main_org() { # main_org <host> <profile>
   total="$(awk -F '\t' -v h="$1" '$3 == h' "$WORK/remotes" | wc -l)"
   count="$(awk -F '\t' -v h="$1" -v o="$org" '$3 == h && $4 == o' "$WORK/remotes" | wc -l)"
   if [ -z "$org" ] || [ $((count * 2)) -le "$total" ]; then return; fi
+  if [ "$count" -eq 1 ] && [ "$(wc -l < "$WORK/repositories")" -gt 1 ]; then return; fi
+  if [ -z "$(remote_owner "git@${1%%:*}:$org/**" "$2")" ]; then printf '%s' "$org"; fi
+}
+
+remote_owner() { # remote_owner <pattern> <profile to leave out>; prints the profile that has it
+  local file
   while IFS= read -r file; do
     if [ "${file##*/}" != "$2" ] &&
-       git config --file "$file" --get-all workaccount.remote | grep -ixF -- "git@${1%%:*}:$org/**" >/dev/null; then return; fi
+       git config --file "$file" --get-all workaccount.remote | grep -ixF -- "$1" >/dev/null; then say "${file##*/}"; return; fi
   done < <(profile_files)
-  printf '%s' "$org"
 }
 
 # A free profile name made from the folder's name.
@@ -976,66 +1041,103 @@ save_gitlab_login() { # save_gitlab_login <profile>
   fi
 }
 
-pick_github() { # sets gh_login
-  local gh account answer accounts=() labels=()
+# Both leave the login empty when the company does not use the server, which is
+# offered when the server comes from a repository that may be unrelated.
+pick_github() { # pick_github <found or empty>; sets gh_login
+  local gh account answer count accounts=() labels=()
+  gh_login=''
   gh="$(type -P gh || true)"
-  if [ -n "$gh" ]; then
-    while IFS= read -r account; do
-      accounts+=("$account"); labels+=("$account$(used_by workaccount.githublogin "$account")")
-    done < <(github_accounts "$gh")
-    if [ "${#accounts[@]}" -gt 0 ]; then
-      choose answer "Which GitHub account do you use for this company?" '' "${labels[@]}" "Another account (log in)"
-      if [ "$answer" -le "${#accounts[@]}" ]; then gh_login="${accounts[$((answer - 1))]}"; return; fi
-    fi
-    if login_github "$gh"; then gh_login="$login_result"; return; fi
-    say "Not logged in. You can do it later."
+  if [ -z "$gh" ]; then ask_login gh_login "GitHub username" "$1"; return; fi
+  while IFS= read -r account; do
+    accounts+=("$account"); labels+=("$account$(used_by workaccount.githublogin "$account")")
+  done < <(github_accounts "$gh")
+  count="${#accounts[@]}"
+  if [ "$count" -gt 0 ] || [ -n "$1" ]; then
+    labels+=("$(if [ "$count" -gt 0 ]; then printf 'Another account (log in)'; else printf 'Log in'; fi)")
+    if [ -n "$1" ]; then labels+=("None, this company does not use GitHub"); fi
+    choose answer "Which GitHub account do you use for this company?" '' "${labels[@]}"
+    if [ "$answer" -le "$count" ]; then gh_login="${accounts[$((answer - 1))]}"; return; fi
+    if [ "$answer" -eq $((count + 2)) ]; then return; fi
   fi
-  ask_valid valid_login gh_login "GitHub username" ""
+  if login_github "$gh"; then gh_login="$login_result"; return; fi
+  say "Not logged in. You can do it later."
+  ask_login gh_login "GitHub username" "$1"
 }
 
-pick_gitlab() { # sets gl_login for gl_host
-  local glab account answer
+pick_gitlab() { # pick_gitlab <found or empty>; sets gl_login for gl_host
+  local glab account='' answer count=0 labels=()
+  gl_login=''
   glab="$(type -P glab || true)"
-  if [ -n "$glab" ]; then
-    account="$(reusable_gitlab "$glab" "$gl_host")"
-    if [ -n "$account" ] && [ -z "$(valid_login "$account")" ]; then
-      choose answer "Which account do you use on $gl_host?" '' "$account$(used_by workaccount.gitlablogin "$account")" "Another account (log in)"
-      if [ "$answer" = 1 ]; then
-        gl_login="$account"
-        copy_gitlab_login "$glab" "$gl_host" || new_glab_dir
-        return
-      fi
-    fi
-    if login_gitlab "$glab" "$gl_host"; then gl_login="$login_result"; return; fi
-    say "Not logged in. You can do it later."
+  if [ -z "$glab" ]; then ask_login gl_login "Username on $gl_host" "$1"; return; fi
+  account="$(reusable_gitlab "$glab" "$gl_host")"
+  if [ -n "$account" ] && [ -z "$(valid_login "$account")" ]; then
+    count=1; labels+=("$account$(used_by workaccount.gitlablogin "$account")")
   fi
-  ask_valid valid_login gl_login "Username on $gl_host" ""
+  if [ "$count" -gt 0 ] || [ -n "$1" ]; then
+    labels+=("$(if [ "$count" -gt 0 ]; then printf 'Another account (log in)'; else printf 'Log in'; fi)")
+    if [ -n "$1" ]; then labels+=("None, this company does not use it"); fi
+    choose answer "Which account do you use on $gl_host?" '' "${labels[@]}"
+    if [ "$answer" -le "$count" ]; then
+      gl_login="$account"
+      copy_gitlab_login "$glab" "$gl_host" || new_glab_dir
+      return
+    fi
+    if [ "$answer" -eq $((count + 2)) ]; then return; fi
+  fi
+  if login_gitlab "$glab" "$gl_host"; then gl_login="$login_result"; return; fi
+  say "Not logged in. You can do it later."
+  ask_login gl_login "Username on $gl_host" "$1"
 }
 
-# Asks for an SSH key only when SSH would use another account, or does not work
-# although the repositories need it.
-pick_key() { # pick_key <host> <login>; sets key
-  local command output got file answer keys=() labels=()
-  if [ -n "$key" ]; then command="$(ssh_with_key "$key")"; else command="$(default_ssh)"; fi
-  output="$(ssh_greeting "$command" "$1")"
+ask_login() { # ask_login <variable> <prompt> <optional when not empty>
+  if [ -n "$3" ]; then ask_valid valid_optional_login "$1" "$2 (Enter if not used)" ""
+  else ask_valid valid_login "$1" "$2" ""; fi
+}
+
+# Finds the SSH key for an account. Asks only when SSH would use another account,
+# or does not work although it is needed.
+pick_key() { # pick_key <host> <login> <current key> <page to add a key> <always ask when SSH does not work>
+  local output got alias file answer keys=() labels=()
+  picked_key="$3"
+  if [ -n "$3" ]; then
+    if same_login "$(ssh_greeting "$(ssh_with_key "$3")" "$1" | ssh_account)" "$2"; then return; fi
+  fi
+  output="$(ssh_greeting "$(default_ssh)" "$1")"
   got="$(printf '%s\n' "$output" | ssh_account)"
-  if [ -n "$got" ] && same_login "$got" "$2"; then return; fi
-  # Another key does not help when the server cannot be reached.
-  if [ -z "$got" ]; then case "$output" in *'Permission denied'*) ;; *) return ;; esac; fi
-  if [ -z "$got" ] && ! awk -F '\t' -v h="$1" '$1 == "ssh" && $3 == h { found = 1 } END { exit !found }' "$WORK/remotes"; then return; fi
+  if [ -n "$got" ] && same_login "$got" "$2"; then picked_key=''; return; fi
+  if [ -z "$got" ]; then
+    # Another key does not help when the server cannot be reached.
+    case "$output" in *'Permission denied'*) ;; *) return ;; esac
+    if [ -z "$5" ] && ! awk -F '\t' -v h="$1" '$1 == "ssh" && $3 == h { found = 1 } END { exit !found }' "$WORK/remotes"; then return; fi
+  fi
+  # A Host alias in ~/.ssh/config may already name the right key.
+  while IFS= read -r alias; do
+    if same_login "$(ssh_greeting ssh "$alias" | ssh_account)" "$2"; then
+      file="$(expand_home "$(ssh -G "$alias" 2>/dev/null </dev/null | sed -n 's/^identityfile //p' | sed -n 1p || true)")"
+      if [ -n "$file" ] && [ -z "$(valid_key "$file")" ]; then picked_key="$file"; return; fi
+    fi
+  done < <(awk -F '\t' -v h="$1" '$3 == h && $5 != "-" { print $5 }' "$WORK/remotes" | sort -u)
+
+  say ""
+  if [ -n "$got" ]; then say "SSH to $1 currently uses $got, not $2."
+  else say "SSH to $1 does not work yet."; fi
   while IFS= read -r file; do
     if [ -z "$(valid_key "$file")" ]; then keys+=("$file"); labels+=("$(tilde "$file")"); fi
   done < <(find "$HOME/.ssh" -maxdepth 3 -type f -exec grep -lE -m 1 -e '^-----BEGIN .*PRIVATE KEY-----' {} + 2>/dev/null | sort)
-  if [ "${#keys[@]}" -eq 0 ]; then return; fi
-  if [ -n "$got" ]; then say ""; say "SSH to $1 currently uses $got, not $2."
-  else say ""; say "SSH to $1 does not work yet, and your repositories need it."; fi
-  while :; do
-    choose answer "Which SSH key belongs to $2?" '' "${labels[@]}" "Skip"
-    if [ "$answer" -gt "${#keys[@]}" ]; then return; fi
+  while [ "${#keys[@]}" -gt 0 ]; do
+    choose answer "Which SSH key belongs to $2?" '' "${labels[@]}" "None of these"
+    if [ "$answer" -gt "${#keys[@]}" ]; then break; fi
     got="$(ssh_greeting "$(ssh_with_key "${keys[$((answer - 1))]}")" "$1" | ssh_account)"
-    if [ -z "$got" ] || same_login "$got" "$2"; then key="${keys[$((answer - 1))]}"; return; fi
+    if [ -z "$got" ] || same_login "$got" "$2"; then picked_key="${keys[$((answer - 1))]}"; return; fi
     say "  That key belongs to $got."
   done
+  file="$HOME/.ssh/$profile"
+  if [ -e "$file" ]; then file="$file-$2"; fi
+  say ""
+  say "To create a key for $2:"
+  say "  1. ssh-keygen -t ed25519 -f $(tilde "$file")"
+  say "  2. Paste the content of $(tilde "$file").pub into $4"
+  say "  3. $CMD login $profile"
 }
 
 # --- Setup -------------------------------------------------------------------
@@ -1043,49 +1145,99 @@ pick_key() { # pick_key <host> <login>; sets key
 # The functions below share the variables declared in configure.
 
 detect() {
-  local answer server hosts host
+  local answer server hosts host found_github='' found_gitlab='' owner
   profile="$(profile_name "$folder")"
   : > "$WORK/remotes"; : > "$WORK/identities"; : > "$WORK/repositories"
   if [ -d "$folder" ]; then
     say "Looking at the repositories in $(tilde "$folder")..."
     scan_folder "$folder"
     say "Repositories found: $(wc -l < "$WORK/repositories" | tr -d ' ')"
+  else
+    say "$(tilde "$folder") does not exist yet. It will be created when you save."
   fi
 
   hosts="$(cut -f3 "$WORK/remotes" | sort | uniq -c | sort -rn | awk '{ print $2 }')"
   for host in $hosts; do
-    if [ "$host" = github.com ]; then gh_login=?
-    elif [ -z "$gl_host" ] && is_gitlab "$host"; then gl_host="$host"; fi
+    if [ "$host" = github.com ]; then found_github=1
+    elif [ -z "$gl_host" ] && is_gitlab "$host"; then gl_host="$host"; found_gitlab=1; fi
   done
-  if [ -z "$gh_login$gl_host" ]; then
-    choose answer "Where does this company keep its code?" 1 GitHub GitLab "Both"
-    if [ "$answer" != 2 ]; then gh_login=?; fi
+  if [ -n "$found_github" ]; then pick_github found; fi
+  if [ -n "$found_gitlab" ]; then pick_gitlab found; fi
+  if [ -z "$gh_login$gl_login" ]; then
+    choose answer "Where does this company keep its code?" '' GitHub GitLab "Both"
+    if [ "$answer" != 2 ]; then pick_github ''; fi
     if [ "$answer" != 1 ]; then
-      ask_valid valid_host gl_host "GitLab address" gitlab.com
+      ask_valid valid_host gl_host "GitLab address" "${gl_host:-gitlab.com}"
       gl_host="$(clean_host "$gl_host")"
+      pick_gitlab ''
     fi
   fi
-  if [ -n "$gh_login" ]; then gh_orgs="$(main_org github.com "$profile")"; pick_github; fi
-  if [ -n "$gl_host" ]; then gl_groups="$(main_org "$gl_host" "$profile")"; pick_gitlab; fi
+  if [ -n "$gh_login" ]; then gh_orgs="$(main_org github.com "$profile")"; fi
+  if [ -n "$gl_login" ]; then gl_groups="$(main_org "$gl_host" "$profile")"; else gl_host=''; fi
   # On Backlog each customer has a server of its own, so all of it is theirs.
   while IFS= read -r server; do
-    others="$others${others:+ }$server"
+    owner="$(remote_owner "$server:/**" "$profile")"
+    if [ -n "$owner" ]; then say "${server##*@} belongs to profile $owner, so it is left out here."
+    else others="$others${others:+ }$server"; fi
   done < <(awk -F '\t' '$1 == "ssh" && $3 ~ /\.(backlog\.com|backlog\.jp|backlogtool\.com)$/ { print $2 }' "$WORK/remotes" | sort -u)
-
-  answer="$(most_common < "$WORK/identities")"
-  if [ -n "$answer" ]; then
-    email="${answer%%$'\t'*}"; name="${answer#*$'\t'}"
-  else
-    say ""
-    ask_valid valid_name name "Your name in commits" "$(git config --global user.name || true)"
-    ask_valid valid_email email "Your work email (e.g. minh@example.com)" ""
-  fi
+  pick_identity
   pick_keys
 }
 
-pick_keys() {
-  if [ -n "$gh_login" ]; then pick_key github.com "$gh_login"; fi
-  if [ -n "$gl_login" ]; then pick_key "$gl_host" "$gl_login"; fi
+# Takes the name and email that most of the company's repositories set. When
+# they do not agree, shows what was found.
+pick_identity() { # sets name and email
+  local total top count line answer emails=() names=() labels=()
+  awk -F '\t' -v org="$gh_orgs" -v gh="$gh_login" -v gl="$gl_host" -v others=" $others " '
+    ($3 == "github.com" && gh != "" && (org == "" || $4 == org)) || (gl != "" && $3 == gl) || index(others, " " $2 " ") { print $6 }
+  ' "$WORK/remotes" | sort -u > "$WORK/company"
+  total="$(wc -l < "$WORK/company")"
+  awk -F '\t' 'NR == FNR { company[$1] = 1; next } $1 in company' "$WORK/company" "$WORK/identities" > "$WORK/used"
+  awk -F '\t' '$2 == "local" { print $3 "\t" $4 }' "$WORK/used" | sort | uniq -c | sort -rn > "$WORK/set"
+  top="$(sed -n 1p "$WORK/set")"
+  count="$(printf '%s' "$top" | awk '{ print $1 }')"
+  # Half is enough when no repository sets anything else.
+  if [ -n "$top" ] && { [ $((count * 2)) -gt "$total" ] ||
+     { [ $((count * 2)) -eq "$total" ] && [ "$(wc -l < "$WORK/set")" -eq 1 ]; }; }; then
+    line="$(printf '%s' "$top" | sed -E 's/^ *[0-9]+ //')"
+    email="${line%%$'\t'*}"; name="${line#*$'\t'}"
+    return
+  fi
+  while IFS= read -r line; do
+    count="$(printf '%s' "$line" | awk '{ print $1 }')"
+    line="$(printf '%s' "$line" | sed -E 's/^ *[0-9]+ //')"
+    emails+=("${line%%$'\t'*}"); names+=("${line#*$'\t'}")
+    labels+=("${line#*$'\t'} <${line%%$'\t'*}>   (set in $count of $((total)) repositories)")
+  done < <(sed -n 1,5p "$WORK/set")
+  # Last, because it is often the personal one.
+  while IFS= read -r line; do
+    emails+=("${line%%$'\t'*}"); names+=("${line#*$'\t'}")
+    labels+=("${line#*$'\t'} <${line%%$'\t'*}>   (the default on this machine)")
+  done < <(awk -F '\t' '$2 != "local" { print $3 "\t" $4 }' "$WORK/used" | sort | uniq | sed -n 1,2p)
+  if [ "${#emails[@]}" -gt 0 ]; then
+    choose answer "Which name and email should this company's commits use?" '' "${labels[@]}" "Another one"
+    if [ "$answer" -le "${#emails[@]}" ]; then
+      email="${emails[$((answer - 1))]}"; name="${names[$((answer - 1))]}"
+      return
+    fi
+  fi
+  say ""
+  ask_valid valid_name name "Your name in commits" "$(git config --global user.name || true)"
+  ask_valid valid_email email "Your work email (e.g. minh@example.com)" ""
+}
+
+pick_keys() { # pick_keys [always]; sets key and gl_key
+  local picked_key
+  if [ -n "$gh_login" ]; then
+    pick_key github.com "$gh_login" "$key" https://github.com/settings/ssh/new "${1:-}"
+    key="$picked_key"
+  fi
+  if [ -n "$gl_login" ]; then
+    pick_key "$gl_host" "$gl_login" "$(gitlab_key "$key" "$gl_key")" "https://$gl_host/-/user_settings/ssh_keys" "${1:-}"
+    if [ -z "$gh_login" ]; then key="$picked_key"; gl_key=''
+    elif [ "$picked_key" = "$key" ]; then gl_key=''
+    else gl_key="${picked_key:-default}"; fi
+  fi
 }
 
 load_profile() { # load_profile <file>
@@ -1094,6 +1246,7 @@ load_profile() { # load_profile <file>
   gl_login="$(get "$1" workaccount.gitlablogin)"; gl_host="$(get "$1" workaccount.gitlabhost)"
   gl_groups="$(get "$1" workaccount.gitlabgroups)"; others="$(get "$1" workaccount.otherremotes)"
   name="$(get "$1" user.name)"; email="$(get "$1" user.email)"; key="$(get "$1" workaccount.sshkey)"
+  gl_key="$(get "$1" workaccount.gitlabsshkey)"
 }
 
 ask_everything() {
@@ -1127,6 +1280,12 @@ ask_everything() {
   ask_valid valid_email email "Email in commits" "$email"
   ask_valid valid_key key "SSH key file (empty: use ~/.ssh/config)" "$key"
   key="$(expand_home "$key")"
+  if [ -n "$gh_login" ] && [ -n "$gl_login" ]; then
+    ask_valid valid_gitlab_key gl_key "SSH key file for GitLab (empty: the same; default: use ~/.ssh/config)" "$gl_key"
+    gl_key="$(expand_home "$gl_key")"
+  else
+    gl_key=''
+  fi
 }
 
 summary() {
@@ -1137,12 +1296,13 @@ summary() {
   if [ -n "$others" ]; then say "  Others : $others"; fi
   say "  Commit : $name <$email>"
   if [ -n "$key" ]; then say "  SSH key: $(tilde "$key")"; fi
+  if [ -n "$gl_key" ] && [ "$gl_key" != default ]; then say "  SSH key: $(tilde "$gl_key")   (GitLab)"; fi
   say "  Profile: $profile"
   say ""
 }
 
 configure() { # configure <add|edit> <folder or profile>
-  local profile='' folder='' gh_login='' gh_orgs='' gl_login='' gl_host='' gl_groups='' others='' name='' email='' key=''
+  local profile='' folder='' gh_login='' gh_orgs='' gl_login='' gl_host='' gl_groups='' others='' name='' email='' key='' gl_key=''
   local answer file login_result
   require_installable
   if [ "$1" = edit ]; then
@@ -1184,12 +1344,13 @@ configure() { # configure <add|edit> <folder or profile>
 }
 
 save() {
-  local answers="$WORK/answers" patterns
+  local answers="$WORK/answers" patterns before after
   set_answer() { if [ -n "$2" ]; then git config --file "$answers" "$1" "$2"; fi; }
   set_answer user.name "$name"
   set_answer user.email "$email"
   set_answer workaccount.profile "$profile"
   set_answer workaccount.sshkey "$key"
+  set_answer workaccount.gitlabsshkey "$gl_key"
   set_answer workaccount.otherremotes "$others"
   if [ -n "$gh_login" ]; then
     set_answer workaccount.githublogin "$gh_login"
@@ -1212,9 +1373,20 @@ save() {
   if [ -f "$HOME/.gitconfig" ] && [ ! -f "$HOME/.gitconfig.before-work-account" ]; then
     cp "$HOME/.gitconfig" "$HOME/.gitconfig.before-work-account"
   fi
+  # Kept for when gh or glab is not on PATH this time.
+  set_answer workaccount.gh "$(get "$PROFILES/$profile" workaccount.gh)"
+  set_answer workaccount.glab "$(get "$PROFILES/$profile" workaccount.glab)"
+  # The saved login belongs to the account that is being replaced.
+  if [ "$gl_login@$gl_host" != "$(get "$PROFILES/$profile" workaccount.gitlablogin)@$(get "$PROFILES/$profile" workaccount.gitlabhost)" ]; then
+    rm -rf "${DIR:?}/glab/${profile:?}"
+  fi
+  before="$(all_credential_urls)"
   write_files
   cp "$answers" "$PROFILES/$profile"
-  write_all_profiles
+  after="$(all_credential_urls)"
+  # The other profiles only change with the list of servers or with the version.
+  if [ "$before" = "$after" ] && [ "$0" -ef "$SELF" ]; then write_profile "$PROFILES/$profile" "$after"
+  else write_all_profiles; fi
   if [ -n "$gl_login" ]; then save_gitlab_login "$profile"; fi
   install_system
 }
@@ -1229,7 +1401,7 @@ need_profile() { # need_profile <command> <profile>
 edit() { need_profile edit "$1"; configure edit "$1"; } # edit <profile>
 
 login() { # login <profile>
-  local profile folder gh_login gh_orgs gl_login gl_host gl_groups others name email key login_result=''
+  local profile folder gh_login gh_orgs gl_login gl_host gl_groups others name email key gl_key login_result=''
   local cli token
   need_profile login "$1"
   require_installable
@@ -1260,7 +1432,7 @@ login() { # login <profile>
   fi
   : > "$WORK/remotes"
   if [ -d "$folder" ]; then scan_folder "$folder"; fi
-  pick_keys
+  pick_keys always
   save
   say ""
   check "$profile"
@@ -1284,6 +1456,7 @@ remove() { # remove <profile>|--all
     --all) ;;
     *)     [[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && [ -f "$PROFILES/$target" ] || die "there is no profile '$target'." "list the profiles with: $CMD list"
            rm -f "${PROFILES:?}/${target:?}"
+           rm -f "${DIR:?}/ssh/${target:?}"
            rm -rf "${DIR:?}/glab/${target:?}" ;;
   esac
   if [ "$target" != --all ] && [ -n "$(profile_files)" ]; then

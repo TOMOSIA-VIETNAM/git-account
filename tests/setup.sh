@@ -3,8 +3,6 @@
 . "$(dirname "$0")/lib.sh"
 OUT="$(printf '1\n1\nN\nn@x.test\ny\n' | bash dl/git-account.sh add "$HOME/first" 2>&1)"; t "first run" 'has "Done."'
 # detection from existing repositories
-new(){ git init -q "$HOME/$1"; git -C "$HOME/$1" remote add origin "$2"; }
-name(){ git -C "$HOME/$1" config user.name "$2"; git -C "$HOME/$1" config user.email "$3"; }
 new corp/a git@github.com:Corp-Inc/a.git; new corp/b https://github.com/Corp-Inc/b.git; new corp/c github-corp:Corp-Inc/c.git; new corp/oss https://github.com/someone/oss.git
 git -C "$HOME/corp/c" remote set-url origin git@github-corp:Corp-Inc/c.git; new corp/d corp@corp.backlog.com:/P/d.git; new corp/file "$R/src"
 name corp/a "Minh Tang" minh@corp.test; name corp/b "Minh Tang" minh@corp.test; name corp/oss Other other@corp.test
@@ -25,13 +23,13 @@ OUT="$(printf '2\ngit.new.test\nN\nn@x.test\ny\n' | STUB_GLAB_LOGIN=gluser acc a
 t "GitLab login is private" '[ "$(ls -ld "$HOME/.git-work-account/glab/n2" | cut -c1-10)" = drwx------ ]'
 mkdir -p "$HOME/glab-default"; echo shared > "$HOME/glab-default/u"; echo secret-token > "$HOME/glab-default/token"
 new n3/r git@git.reuse.test:grp/r.git; name n3/r N n@x.test
-OUT="$(printf '1\ny\n' | acc add "$HOME/n3" 2>&1)"; t "GitLab login reused" 'has "GitLab: shared" && [ "$(cat "$HOME/.git-work-account/glab/n3/token")" = secret-token ] && ! has secret-token'
+OUT="$(printf '1\n1\ny\n' | acc add "$HOME/n3" 2>&1)"; t "GitLab login reused" 'has "GitLab: shared" && [ "$(cat "$HOME/.git-work-account/glab/n3/token")" = secret-token ] && ! has secret-token'
 echo true > "$HOME/glab-default/oauth"; new n4/r git@gitlab.o.test:grp/r.git; name n4/r N n@x.test
-OUT="$(printf 'y\n' | STUB_GLAB_LOGIN=fresh acc add "$HOME/n4" 2>&1)"; t "browser login not copied" 'has "GitLab: fresh" && [ "$(cat "$HOME/.git-work-account/glab/n4/token")" = new ]'; rm -r "$HOME/glab-default"
+OUT="$(printf '1\ny\n' | STUB_GLAB_LOGIN=fresh acc add "$HOME/n4" 2>&1)"; t "browser login not copied" 'has "GitLab: fresh" && [ "$(cat "$HOME/.git-work-account/glab/n4/token")" = new ]'; rm -r "$HOME/glab-default"
 rm "$HOME/.git-work-account/glab/n4/u"; OUT="$(STUB_GLAB_LOGIN=wrong acc login n4 2>&1)"; t "wrong login refused" 'has "logged in as wrong, but this profile uses fresh" && [ ! -e "$HOME/.git-work-account/glab/n4/u" ]'
 OUT="$(STUB_GLAB_LOGIN=fresh acc login n4 2>&1)"; t "gac login" 'has "[OK]    GitLab: fresh"'
 # the SSH key is asked for only when SSH uses another account
-K='-----BEGIN OPENSSH PRIVATE KEY-----'; echo "$K" > "$HOME/.ssh/new-key"; echo "$K" > "$HOME/.ssh/personal-key"; echo "$K" > "$HOME/.ssh/zz.pub"
+echo "$K" > "$HOME/.ssh/new-key"; echo "$K" > "$HOME/.ssh/personal-key"; echo "$K" > "$HOME/.ssh/zz.pub"; echo work-user > "$HOME/.ssh/new-key.account"; echo personal > "$HOME/.ssh/personal-key.account"
 new n5/r git@github.com:Five/r.git; name n5/r N n@x.test
 OUT="$(printf '1\n2\n1\ny\n' | STUB_SSH=other acc add "$HOME/n5" 2>&1)"; t "SSH key" 'has "currently uses someone, not work-user" && has "That key belongs to personal" && has "GitHub push over SSH: work-user" && [ "$(git config --file "$HOME/.git-work-account/profiles/n5" workaccount.sshkey)" = "$HOME/.ssh/new-key" ]'
 [ -n "$SHOW" ] && echo "$OUT"

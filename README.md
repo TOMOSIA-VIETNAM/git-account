@@ -68,7 +68,7 @@ Everything is in `~/.git-work-account/`, one line in your shell startup file and
 
 - A commit has one identity. A repository with both a GitHub and a GitLab remote cannot commit as two accounts; clone it twice instead.
 - The account selection for `gh` and `glab` is a shell function, so it only applies to commands typed in zsh or bash. Scripts, Makefiles and tools that call `gh` or `glab` directly still use the default account. `git commit` and `git push` do not have this limit.
-- A profile with an SSH key ignores `~/.ssh/config`, because keys named there may belong to another account. If you need `ProxyJump` or a `Host` alias, leave the SSH key empty.
+- A profile with an SSH key ignores `~/.ssh/config` for the company's own servers, because keys named there may belong to another account. `Host` aliases and other servers still use that file. If a company server needs `ProxyJump`, leave the SSH key empty.
 - Repositories created with `git init` keep the `post-checkout` hook of `gac`. If `git lfs install` reports a conflicting hook, delete `.git/hooks/post-checkout` and run it again.
 
 ## Development

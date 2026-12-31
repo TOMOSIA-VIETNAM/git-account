@@ -78,14 +78,6 @@ git init -q "$HOME/work/r"; git -C "$HOME/work/r" config user.email other@x; OUT
 git clone -q src "$HOME/work/cl" 2>/dev/null; OUT="$(git -C "$HOME/work/cl" config --local user.email)"; t "clone hook" '[ "$OUT" = w@corp.test ]'
 t "hook removes itself" '[ ! -e "$HOME/work/cl/.git/hooks/post-checkout" ]'
 if [ -d "$HOME/WORK" ]; then OUT="$(cd "$HOME/WORK" && sh "$HOME/.git-work-account/bin/current-profile")"; t "folder typed in another case" 'has profiles/acme'; fi
-# The real ssh lists the keys it would try, without connecting. It finds its
-# config by account rather than by HOME, so the fake one is passed in its place
-# unless the command names a file itself.
-printf 'Host github.com\n  IdentityFile ~/.ssh/personal\n' > "$R/ssh-config"; REAL="$(PATH="${PATH#*:}" type -P ssh || true)"
-if [ -n "$REAL" ]; then
-  C="$(git -C "$HOME/work/plain" config core.sshCommand | sed 's/^ssh//')"; case "$C" in *' -F '*) ;; *) C="-F $R/ssh-config $C" ;; esac
-  OUT="$(sh -c "$REAL $C -G git@github.com" 2>&1)"; t "only the profile key" 'has "/.ssh/k" && ! has personal && ! has "Bad configuration"'
-fi
 OUT="$(printf '\n\n\n\n\n\n\n\n\ny\n' | acc edit lp 2>&1)"; t "GitLab kept on edit" '[ -f "$HOME/.git-work-account/glab/lp/u" ]'
 OUT="$(printf '\nlpgh\n\n-\n\n\n\n\ny\n' | acc edit lp 2>&1)"; t "dropped GitLab token removed" '[ -f "$HOME/.git-work-account/profiles/lp" ] && [ ! -e "$HOME/.git-work-account/glab/lp" ]'
 OUT="$(printf '\n\n\n\ngit@github.com:a/b\nnonsense\n' | acc edit acme 2>&1)"; t "bad other remotes" 'has "not GitHub or GitLab" && has "paste a repository URL"'
@@ -98,7 +90,7 @@ for d in work/a/b/in elsewhere; do
 done
 # a new profile with both providers while gh is not installed
 mkdir "$R/nogh"; ln -s "$HERE/stub/glab" "$HERE/stub/ssh" "$R/nogh/"
-OUT="$(printf '3\ngit.two.test\ntwo-gh\ntwo-gl\nT\nt@two.test\ne\n\n\n\nTwo-Org\n\n\n\n\n\n\n\ny\n' | PATH="$R/nogh:/usr/bin:/bin" acc add "$HOME/two" 2>&1)"
+OUT="$(printf '3\ntwo-gh\ngit.two.test\ntwo-gl\nT\nt@two.test\ne\n\n\n\nTwo-Org\n\n\n\n\n\n\n\n\ny\n' | PATH="$R/nogh:/usr/bin:/bin" acc add "$HOME/two" 2>&1)"
 t "both providers without gh" 'has "gh is not installed" && ! has "Broken pipe" && [ "$(git config --file "$HOME/.git-work-account/profiles/two" credential.https://github.com.username)" = two-gh ] && ! git config --file "$HOME/.git-work-account/profiles/two" credential.https://github.com.helper'
 OUT="$(printf '1\n1\nT\nt@two.test\ne\n\n\n\nTwo-Org\n\n\n\n\n\ny\n' | acc add "$HOME/three" 2>&1)"; t "org of another profile refused" 'has "already belongs to profile two"'
 OUT="$(acc bogus 2>&1)"; t "bogus" 'has "gac help"'
