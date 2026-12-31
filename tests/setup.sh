@@ -27,7 +27,7 @@ OUT="$(printf '1\n1\ny\n' | acc add "$HOME/n3" 2>&1)"; t "GitLab login reused" '
 echo true > "$HOME/glab-default/oauth"; new n4/r git@gitlab.o.test:grp/r.git; name n4/r N n@x.test
 OUT="$(printf '1\ny\n' | STUB_GLAB_LOGIN=fresh acc add "$HOME/n4" 2>&1)"; t "browser login not copied" 'has "GitLab: fresh" && [ "$(cat "$HOME/.git-work-account/glab/n4/token")" = new ]'; rm -r "$HOME/glab-default"
 rm "$HOME/.git-work-account/glab/n4/u"; OUT="$(STUB_GLAB_LOGIN=wrong acc login n4 2>&1)"; t "wrong login refused" 'has "logged in as wrong, but this profile uses fresh" && [ ! -e "$HOME/.git-work-account/glab/n4/u" ]'
-OUT="$(STUB_GLAB_LOGIN=fresh acc login n4 2>&1)"; t "gac login" 'has "[OK]    GitLab: fresh"'
+OUT="$(STUB_GLAB_LOGIN=fresh acc login n4 2>&1)"; t "gac login" 'has "✓ GitLab: fresh"'
 # the SSH key is asked for only when SSH uses another account
 echo "$K" > "$HOME/.ssh/new-key"; echo "$K" > "$HOME/.ssh/personal-key"; echo "$K" > "$HOME/.ssh/zz.pub"; echo work-user > "$HOME/.ssh/new-key.account"; echo personal > "$HOME/.ssh/personal-key.account"
 new n5/r git@github.com:Five/r.git; name n5/r N n@x.test
