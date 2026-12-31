@@ -1,3 +1,53 @@
 # git-account
 
-Khoá account Git, GitHub, GitLab theo thư mục, mỗi công ty một profile.
+English | [Tiếng Việt](README.vi.md)
+
+Pins Git, GitHub and GitLab accounts to folders, one profile per company, so you never commit, push or open a PR with the wrong account. Works on macOS and Linux, with zsh and bash.
+
+## Install
+
+```bash
+git clone https://github.com/TOMOSIA-VIETNAM/git-account.git
+bash git-account/git-account.sh
+```
+
+Answer the questions, then open a new terminal. The script installs itself as the `gac` command, so you can delete the cloned folder afterwards.
+
+You need `git` (2.36 or later to recognise repositories by remote), `gh` 2.40 or later for GitHub, and `glab` for GitLab.
+
+## What happens automatically
+
+| When you run | `gac` makes sure that |
+|---|---|
+| `git clone` | The profile's name and email are written to the repository's local config |
+| `git commit` | The profile's name and email are used |
+| `git push` | The right token (HTTPS) or the SSH key you entered is used |
+| `gh`, `glab` | The right account is used; if it is not logged in, the command stops instead of using another account |
+
+The identity is chosen in this order: the repository's local config, the org/group in the remote URL, the deepest matching folder, the global config.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `gac add` | Add or edit a profile |
+| `gac list` | List the profiles |
+| `gac check [profile]` | Check that the right accounts are used, and how to fix them |
+| `gac repair` | Reinstall from the saved answers, without asking again |
+| `gac update [source]` | Update to the latest version, keeping the profiles |
+| `gac remove <profile>` | Remove a profile (`--all` removes everything) |
+
+## Data on your machine
+
+Everything is in `~/.git-work-account/`, one line in your shell startup file and a few entries in `~/.gitconfig` (the original is saved as `~/.gitconfig.before-work-account`). GitHub tokens stay in `gh`. GitLab tokens are stored by `glab` as files in `~/.git-work-account/glab/`, readable only by your user. The script sends your data nowhere; `gac check` only asks GitHub/GitLab which account is logged in.
+
+## Limits
+
+- A commit has one identity. A repository with both a GitHub and a GitLab remote cannot commit as two accounts; clone it twice instead.
+- The account selection for `gh` and `glab` is a shell function, so it only applies to commands typed in zsh or bash. Scripts, Makefiles and tools that call `gh` or `glab` directly still use the default account. `git commit` and `git push` do not have this limit.
+- A profile with an SSH key ignores `~/.ssh/config`, because keys named there may belong to another account. If you need `ProxyJump` or a `Host` alias, leave the SSH key empty.
+- Repositories created with `git init` keep the `post-checkout` hook of `gac`. If `git lfs install` reports a conflicting hook, delete `.git/hooks/post-checkout` and run it again.
+
+## Development
+
+Run `tests/run.sh /bin/zsh` and `tests/run.sh /bin/bash`; the tests use a temporary HOME and fake commands, and never touch real accounts. Raise `VERSION` at the top of `git-account.sh` for every release.

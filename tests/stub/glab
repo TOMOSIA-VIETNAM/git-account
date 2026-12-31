@@ -1,0 +1,3 @@
+#!/bin/sh
+case "$*" in "api user"*) [ -f "$GLAB_CONFIG_DIR/u" ] && printf '{"username":"%s"}' "$(cat $GLAB_CONFIG_DIR/u)";;
+ "auth git-credential get") cat >/dev/null; printf 'username=x\npassword=gl\n';; esac

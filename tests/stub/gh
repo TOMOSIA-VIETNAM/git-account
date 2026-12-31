@@ -1,0 +1,10 @@
+#!/bin/sh
+[ -n "$STUB_NOLOGIN" ] && [ "$1 $2" = "auth token" ] && [ "$3" != --help ] && { echo "no oauth token" >&2; exit 1; }
+case "$*" in
+ "auth token --help") echo "  -u, --user string";;
+ "auth token "*) for a; do l=$a; done; echo "tok-$l";;
+ "auth git-credential get") cat >/dev/null; printf 'username=x\npassword=%s\n' "$GH_TOKEN";;
+ "api user"*) echo "${GH_TOKEN#tok-}";;
+ "config get"*) echo personal;;
+ *) echo "gh-as:${GH_TOKEN:-default}";;
+esac
